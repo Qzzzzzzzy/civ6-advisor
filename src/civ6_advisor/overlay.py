@@ -27,6 +27,7 @@ from PySide6.QtCore import QMetaObject, QObject, QPoint, QRectF, QSettings, Qt, 
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -45,7 +46,7 @@ from PySide6.QtWidgets import (
 
 from civ_mcp.lua._helpers import SENTINEL
 
-from civ6_advisor import autoask, llm, report, steplog
+from civ6_advisor import autoask, coach, llm, report, steplog, teach
 from civ6_advisor.kb import ensure_game_kb, get_kb
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
@@ -95,6 +96,8 @@ QLabel#trackname { font-size: 14px; font-weight: bold; color: #f1f3f5; }
 QLabel#trackrec { font-size: 14px; font-weight: bold; color: #f0d796; }
 QProgressBar { background: rgba(255,255,255,0.10); border: none; border-radius: 2px; max-height: 4px; }
 QProgressBar::chunk { background: #4dabf7; border-radius: 2px; }
+QFrame#lesson { background: rgba(140,233,154,0.08); border: 1px solid rgba(140,233,154,0.40); border-radius: 8px; }
+QLabel#lessonhead { font-size: 13px; font-weight: bold; color: #b2f2bb; }
 QFrame#row { background: transparent; border-radius: 6px; }
 QFrame#row:hover { background: rgba(255,255,255,0.07); }
 QFrame#row[active="true"] { background: rgba(77,171,247,0.16); }
@@ -138,6 +141,7 @@ class GameWorker(QObject):
         self._kb_force = False
         self.playstyle: str | None = None  # 开启的流派 id
         self._last_sit: Situation | None = None
+        self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
 
     @Slot()
     def start(self):
@@ -312,7 +316,9 @@ class GameWorker(QObject):
         sit.playstyle = self.playstyle
         self._last_sit = sit
         self._last_turn = sit.overview.turn
-        findings = analyze(sit)
+        extra = self.tracker.observe(sit)  # 先跑：会标记"本回合免费换卡"，规则要用
+        findings = analyze(sit) + extra
+        findings.sort(key=lambda f: (f.priority, f.category))
         self.updated.emit(sit, findings)
         if self.auto_mark:
             plots = [p for f in findings[:AUTO_MARK_TOP] if f.category != "文明" for p in f.plots]
@@ -698,6 +704,9 @@ class Overlay(QWidget, DragMixin):
         self.civ_expanded = False
         self._style_restore = True
         self.ai_on = self.settings.value("ai_on", False, type=bool)  # AI 军师开关
+        self.teach_on = self.settings.value("teach_on", True, type=bool)  # 新手小课堂
+        self.classroom = teach.Classroom() if MOCK else teach.Classroom.default()
+        self.lesson: teach.Lesson | None = None
         self._auto = autoask.AutoState()
         self._ai_auto_reason = ""  # 第一次读到文明时恢复上次的流派开关
         self.active: Finding | None = None
@@ -765,7 +774,10 @@ class Overlay(QWidget, DragMixin):
         btn_hide = QPushButton("—")
         btn_hide.setToolTip("隐藏到托盘（右下角图标可恢复或退出）")
         btn_hide.clicked.connect(self.hide_to_tray)
-        for b in (self.btn_ask, btn_refresh, btn_hide):
+        btn_review = QPushButton("复盘")
+        btn_review.setToolTip("本局复盘：这局到目前为止最常见的失误和改进方法")
+        btn_review.clicked.connect(self.show_review)
+        for b in (self.btn_ask, btn_review, btn_refresh, btn_hide):
             b.setCursor(Qt.PointingHandCursor)
             bar.addWidget(b)
         root.addLayout(bar)
@@ -773,6 +785,26 @@ class Overlay(QWidget, DragMixin):
         self.status = passthrough_label("启动中…", rich=False)
         self.status.setObjectName("status")
         root.addWidget(self.status)
+
+        # 新手小课堂：第一次遇到某个概念时讲两三句
+        self.lesson_box = QFrame()
+        self.lesson_box.setObjectName("lesson")
+        ll = QVBoxLayout(self.lesson_box)
+        ll.setContentsMargins(10, 6, 10, 6)
+        ll.setSpacing(3)
+        lh = QHBoxLayout()
+        self.lesson_title = passthrough_label("", rich=False)
+        self.lesson_title.setObjectName("lessonhead")
+        lh.addWidget(self.lesson_title, 1)
+        btn_got = QPushButton("知道了")
+        btn_got.setCursor(Qt.PointingHandCursor)
+        btn_got.clicked.connect(self._dismiss_lesson)
+        lh.addWidget(btn_got, 0, Qt.AlignTop)
+        ll.addLayout(lh)
+        self.lesson_text = passthrough_label("", rich=False)
+        ll.addWidget(self.lesson_text)
+        self.lesson_box.hide()
+        root.addWidget(self.lesson_box)
 
         # 文明攻略卡片
         self.civ_box = ClickFrame("civ")
@@ -893,6 +925,13 @@ class Overlay(QWidget, DragMixin):
         self.act_ai = act_ask
         act_diag = QAction("导出诊断报告（游戏崩溃/建议异常时用）", menu)
         act_diag.triggered.connect(self.export_report)
+        act_review = QAction("本局复盘", menu)
+        act_review.triggered.connect(self.show_review)
+        self.act_teach = QAction("新手小课堂（第一次遇到概念时讲解）", menu, checkable=True)
+        self.act_teach.setChecked(self.teach_on)
+        self.act_teach.toggled.connect(self.set_teach_on)
+        act_teach_reset = QAction("小课堂从头再讲一遍", menu)
+        act_teach_reset.triggered.connect(self._reset_lessons)
         act_copy = QAction("复制局势简报（粘贴给 Claude 等聊天 AI）", menu)
         act_copy.triggered.connect(self.copy_brief)
         act_refresh = QAction("立即刷新", menu)
@@ -905,7 +944,8 @@ class Overlay(QWidget, DragMixin):
         act_reset.triggered.connect(self._reset_position)
         act_quit = QAction("退出", menu)
         act_quit.triggered.connect(self.quit_app)
-        for a in (self.act_show, self.act_through, self.act_mark, act_clear, act_ask, act_copy, act_refresh, act_kb, act_diag, act_reset):
+        for a in (self.act_show, self.act_through, self.act_mark, act_clear, act_ask, act_review, self.act_teach,
+                  act_teach_reset, act_copy, act_refresh, act_kb, act_diag, act_reset):
             menu.addAction(a)
         menu.addSeparator()
         menu.addAction(act_quit)
@@ -950,7 +990,64 @@ class Overlay(QWidget, DragMixin):
         self.prod_card.show_sit(sit)
         self._render_list()
         if new_turn:
+            self._next_lesson()
             self._maybe_auto_ask(sit, findings)
+
+    # ---------------- 新手小课堂 / 复盘
+
+    def _next_lesson(self):
+        lesson = self.classroom.next(self.sit, self.findings) if self.teach_on and self.sit else None
+        if lesson is None:
+            if self.lesson is None:
+                self.lesson_box.hide()
+            return
+        self.lesson = lesson
+        self.classroom.mark(lesson.id)  # 讲过就算，避免没点「知道了」时反复出现
+        done, total = self.classroom.progress
+        self.lesson_title.setText(f"📘 新手小课堂 {done}/{total}：{lesson.title}")
+        self.lesson_text.setText(lesson.text)
+        self.lesson_box.show()
+
+    def _dismiss_lesson(self):
+        self.lesson = None
+        self.lesson_box.hide()
+
+    def set_teach_on(self, on: bool):
+        self.teach_on = on
+        self.settings.setValue("teach_on", on)
+        if not on:
+            self._dismiss_lesson()
+        elif self.sit:
+            self._next_lesson()
+
+    def _reset_lessons(self):
+        self.classroom.reset()
+        self._set_status("小课堂已重置：之后遇到的概念会重新讲一遍")
+        if self.teach_on and self.sit:
+            self._next_lesson()
+
+    def show_review(self):
+        text = self.worker.tracker.review(self.sit)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("本局复盘 · 文明6军师")
+        dlg.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint)
+        dlg.setStyleSheet("QDialog { background: #15181f; } " + STYLE)
+        dlg.resize(460, 520)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setPlainText(text)
+        lay.addWidget(view, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        b_copy = QPushButton("复制")
+        b_copy.clicked.connect(lambda: (QApplication.clipboard().setText(text), b_copy.setText("已复制")))
+        b_close = QPushButton("关闭")
+        b_close.clicked.connect(dlg.accept)
+        row.addWidget(b_copy)
+        row.addWidget(b_close)
+        lay.addLayout(row)
+        dlg.show()
+        self._review_dlg = dlg  # 保持引用
 
     def _maybe_auto_ask(self, sit, findings) -> bool:
         """新回合按自动分析设置决定要不要自动问 AI。返回是否发起了。"""

@@ -116,6 +116,7 @@ class Situation:
     district_spots: dict = field(default_factory=dict)  # city_id -> (区域类型, [DistrictPlacement 最多 3 个])
     pantheon: object | None = None  # lq.PantheonStatus：有没有万神殿、可选信仰
     playstyle: str | None = None  # 玩家开启的流派 id（playstyles.py），None = 常规推荐
+    free_swap: bool = False  # 本回合刚完成市政：换政策卡免费（coach.Tracker 跨回合比较得出）
     errors: list[str] = field(default_factory=list)  # 部分查询失败时记录
     taken_at: float = field(default_factory=time.time)
 

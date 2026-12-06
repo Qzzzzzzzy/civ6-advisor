@@ -75,6 +75,8 @@ EARLY_WONDERS = ("PYRAMIDS", "HANGING_GARDENS", "STONEHENGE", "ORACLE", "TEMPLE_
 
 def _swap_timing(sit: Situation) -> tuple[str, bool]:
     """换政策的时机：完成市政那回合免费换。返回 (说明, 是否马上就能免费换)。"""
+    if getattr(sit, "free_swap", False):
+        return "本回合刚完成市政，现在换卡免费，过了这回合再换就要花金币", True
     t = sit.tech
     if not t or not t.current_civic or t.current_civic in ("None", "NONE"):
         return "现在没有在推市政：选一个市政，完成那回合可以免费换卡", False
@@ -278,8 +280,10 @@ def policy_advice(sit: Situation):
         desc = "；".join(
             f"{SLOT_CN.get(x['slot'].slot_type, '')}槽 {type_name(x['current'], sit) if x['current'] else ''}"
             f" → {x['best'].name}（{x['reason']}）" for x in swaps)
-        yield Finding(Priority.MEDIUM if free_now else Priority.LOW, "科技文化",
-                      "政策：建议换卡" + ("（下回合免费）" if free_now else ""), desc + "。", timing + "。")
+        now = getattr(sit, "free_swap", False)
+        yield Finding(Priority.HIGH if now else Priority.MEDIUM if free_now else Priority.LOW, "科技文化",
+                      "政策：建议换卡" + ("（本回合免费）" if now else "（下回合免费）" if free_now else ""),
+                      desc + "。", timing + "。")
 
 
 # ------------------------------------------------------------------ 万神殿

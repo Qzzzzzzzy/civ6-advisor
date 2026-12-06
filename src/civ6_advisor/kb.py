@@ -166,7 +166,16 @@ class KnowledgeBase:
         self.by_name.setdefault(e.name.lower(), []).append(e)
 
     def _load_guides(self):
-        text = resources.files("civ6_advisor").joinpath("knowledge/strategy.md").read_text(encoding="utf-8")
+        root = resources.files("civ6_advisor").joinpath("knowledge")
+        texts = [root.joinpath("strategy.md").read_text(encoding="utf-8")]
+        topics = root.joinpath("topics")
+        if topics.is_dir():  # 专题攻略：区域、奇观、伟人、胜利路线、新手常见错误、外交贸易……
+            texts += [f.read_text(encoding="utf-8") for f in sorted(topics.iterdir(), key=lambda f: f.name)
+                      if f.name.endswith(".md") and f.name != "README.md"]
+        for text in texts:
+            self._parse_guide(text)
+
+    def _parse_guide(self, text: str):
         for block in re.split(r"\n(?=## )", text):
             if not block.startswith("## "):
                 continue
@@ -414,7 +423,8 @@ class KnowledgeBase:
         for f in analyze(sit):
             if f.priority <= 1:
                 tags |= {f.category}
-                for word in ("开拓者", "建造者", "宗教", "忠诚", "宜居", "住房", "政策", "总督", "使者", "敌军", "时代", "城墙"):
+                for word in ("开拓者", "建造者", "宗教", "忠诚", "宜居", "住房", "政策", "总督", "使者", "敌军", "时代", "城墙",
+                             "奇观", "大人物", "商路", "奢侈品", "区域", "交易"):
                     if word in f.title or word in f.action:
                         tags.add(word)
         for e in self.guides_for(tags, k=4):

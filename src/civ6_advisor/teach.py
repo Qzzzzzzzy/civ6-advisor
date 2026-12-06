@@ -89,6 +89,19 @@ LESSONS: list[Lesson] = [
            "商人能开贸易路线：国内路线给新城送粮食和生产力，国外路线给金币，路上还会自动修路。"
            "路线数量上限来自「对外贸易」市政、商业中心和港口。",
            lambda s, f: _units(s, "TRADER") or any("TRADER" in (c.currently_building or "").upper() for c in s.cities)),
+    Lesson("great_people", "伟人：攒点数招募",
+           "学院、工业区、商业中心等区域每回合给对应伟人点数，攒够就能招募；别的文明先攒够就会被抢走。"
+           "点数不够时也能用金币或信仰「赞助」直接买，不想要的可以放弃、点数保留。",
+           lambda s, f: bool(s.extras and any(g.cost and g.points >= 0.5 * g.cost for g in s.extras.great_people))),
+    Lesson("lux_trade", "多余的奢侈品拿去换",
+           "每种奢侈品一份能给最多 4 座城加宜居度，同一种多出来的不会再加。打开外交界面和 AI 交易，换它们的奢侈品或者每回合金币。"
+           "交易一般 30 回合到期，到期前记得续签。",
+           lambda s, f: _found(f, "多余的奢侈品")),
+    Lesson("wonder", "奇观值不值得造",
+           "奇观被别人抢先造好，投入的生产力基本拿不回来。前期城少时，开拓者和建造者通常比奇观划算；"
+           "造之前在报告界面看看有没有别人在造。",
+           lambda s, f: any((c.currently_building or "").upper().startswith("BUILDING_") and _found(f, "社区评价偏低")
+                            for c in s.cities)),
     Lesson("defense", "敌人来了怎么守",
            "城市有自己的城防，造了古代城墙后城市能远程射击。把弓箭手放在城里或城边的丘陵上，近战单位挡在前面，受伤的单位撤回来回血。",
            lambda s, f: bool(s.threats)),

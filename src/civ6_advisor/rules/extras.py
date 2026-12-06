@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from civ6_advisor.extras import GP_HOW, gp_cn
+from civ6_advisor.extras import GP_HOW, gp_cn, gp_tip
 from civ6_advisor.game import Situation
 from civ6_advisor.names import resource_cn
 from civ6_advisor.rules.base import Finding, Priority, rule
@@ -38,14 +38,23 @@ def great_people(sit: Situation):
         return
     ready = [g for g in x.great_people if g.can_recruit]
     for g in ready[:2]:
+        tip = gp_tip(g.individual)
         yield Finding(Priority.HIGH, "大人物", f"可以招募{gp_cn(g.cls)}「{g.name}」",
-                      f"点数 {g.points}/{g.cost}，已经够了。别人先攒够就会被抢走。",
+                      f"点数 {g.points}/{g.cost}，已经够了。别人先攒够就会被抢走。" + (f"社区评价：{tip}。" if tip else ""),
                       "打开大人物界面（屏幕右上角）点「招募」；不想要也可以「放弃」，点数保留给下一位。")
     if ready:
         return
     # 快攒够的：按剩余回合排，只提最近的一位
     close = [g for g in x.great_people if g.cost > 0 and g.points >= 0.6 * g.cost and g.turns_left is not None]
     close.sort(key=lambda g: g.turns_left)
+    # 值得抢的伟人：只差一点时提醒可以花钱赞助
+    star = [g for g in x.great_people if gp_tip(g.individual) and g.cost > 0 and g.points >= 0.5 * g.cost]
+    if star:
+        g = max(star, key=lambda g: g.points / g.cost)
+        yield Finding(Priority.MEDIUM, "大人物", f"值得抢：{gp_cn(g.cls)}「{g.name}」（{g.points}/{g.cost}）",
+                      f"社区评价：{gp_tip(g.individual)}。" + (f"按现在的速度约 {g.turns_left} 回合攒够。" if g.turns_left else ""),
+                      "金币或信仰够的话，可以在大人物界面直接「赞助」买下，免得被别人抢走。")
+        return
     if close and close[0].turns_left <= 8:
         g = close[0]
         tip = GP_HOW.get(g.cls)

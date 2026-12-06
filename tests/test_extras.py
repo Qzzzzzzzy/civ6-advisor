@@ -67,7 +67,7 @@ end
 GameInfo = {
   Units = tbl({{UnitType="UNIT_TRADER", MakeTradeRoute=true}, {UnitType="UNIT_WARRIOR"}}, "UnitType"),
   GreatPersonClasses = tbl({{GreatPersonClassType="GREAT_PERSON_CLASS_SCIENTIST"}}, "GreatPersonClassType"),
-  GreatPersonIndividuals = tbl({{GreatPersonIndividualType="GP_HYPATIA", Name="希帕提娅"}}, "GreatPersonIndividualType"),
+  GreatPersonIndividuals = tbl({{GreatPersonIndividualType="GREAT_PERSON_INDIVIDUAL_HYPATIA", Name="希帕提娅"}}, "GreatPersonIndividualType"),
   Resources = tbl({{ResourceType="RESOURCE_IRON", ResourceClassType="RESOURCECLASS_STRATEGIC"},
                    {ResourceType="RESOURCE_SILK", ResourceClassType="RESOURCECLASS_LUXURY"},
                    {ResourceType="RESOURCE_WHEAT", ResourceClassType="RESOURCECLASS_BONUS"}}, "ResourceType"),
@@ -111,7 +111,36 @@ def test_extras_lua_runs():
     x = parse_extras(lines, 30)
     assert (x.trade_capacity, x.trade_active, x.traders) == (2, 1, 1)
     assert len(x.great_people) == 1 and x.great_people[0].name == "希帕提娅" and x.great_people[0].turns_left == 2
+    assert x.great_people[0].individual == "GREAT_PERSON_INDIVIDUAL_HYPATIA"
     assert x.strategic[0].resource == "RESOURCE_IRON" and x.strategic[0].cap == 50
     assert x.luxuries == {"RESOURCE_SILK": 2}
     d = x.deals[0]
     assert d.partner == "阿兹特克" and d.kind == "RESOURCE" and not d.from_me and d.resource == "RESOURCE_SILK" and d.turns_left == 2
+
+
+def test_gp_individual_and_star_tip():
+    sit = mock_situation()
+    hy = sit.extras.great_people[0]
+    assert hy.individual.endswith("HYPATIA")
+    t = _titles(sit)
+    assert any(x.startswith("值得抢") and "希帕提娅" in x for x in t)
+
+
+def test_weak_wonder_warning():
+    sit = mock_situation()
+    sit.cities[0].currently_building = "BUILDING_STONEHENGE"
+    f = [x for x in analyze(sit) if "社区评价偏低" in x.title]
+    assert f and "开拓者" in f[0].detail + f[0].action
+    sit.cities[0].currently_building = "BUILDING_PYRAMIDS"
+    assert not [x for x in analyze(sit) if "社区评价偏低" in x.title]
+
+
+def test_topic_guides_loaded():
+    from civ6_advisor.kb import KnowledgeBase
+
+    kb = KnowledgeBase()
+    names = {e.name for e in kb.entries if e.kind == "GUIDE"}
+    for want in ("各区域相邻加成速查", "评价低的奇观", "值得抢的伟人", "常见错误：经济和城市", "文化胜利：具体步骤", "和 AI 交易"):
+        assert want in names, want
+    hits = kb.guides_for({"奇观", "开局"})
+    assert hits

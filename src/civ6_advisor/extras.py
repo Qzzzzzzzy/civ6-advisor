@@ -46,7 +46,8 @@ pcall(function()
         local can = false
         pcall(function() can = gp:CanRecruitPerson(me, e.Individual) end)
         print("GP|" .. c.GreatPersonClassType .. "|" .. clean(Locale.Lookup(ind.Name)) .. "|" .. (e.Cost or 0)
-              .. "|" .. math.floor(mine) .. "|" .. string.format("%.1f", per) .. "|" .. tostring(can))
+              .. "|" .. math.floor(mine) .. "|" .. string.format("%.1f", per) .. "|" .. tostring(can)
+              .. "|" .. tostring(ind.GreatPersonIndividualType or ""))
       end
     end
   end
@@ -122,6 +123,7 @@ class GreatPersonEntry:
     points: int
     per_turn: float
     can_recruit: bool
+    individual: str = ""  # GREAT_PERSON_INDIVIDUAL_HYPATIA
 
     @property
     def turns_left(self) -> int | None:
@@ -180,7 +182,8 @@ def parse_extras(lines: list[str], turn: int = 0) -> Extras:
                 x.trade_capacity, x.trade_active, x.traders = _int(p[1]), _int(p[2], -1), _int(p[3])
             elif tag == "GP" and len(p) >= 7:
                 x.great_people.append(GreatPersonEntry(p[1], p[2], _int(p[3]), _int(p[4]),
-                                                       float(p[5] or 0), p[6] == "true"))
+                                                       float(p[5] or 0), p[6] == "true",
+                                                       p[7] if len(p) > 7 else ""))
             elif tag == "STRAT" and len(p) >= 6:
                 x.strategic.append(Stockpile(p[1], _int(p[2]), _int(p[3]), _int(p[4]), _int(p[5])))
             elif tag == "LUX" and len(p) >= 3:
@@ -215,3 +218,24 @@ GP_HOW = {  # 点数从哪来
 
 def gp_cn(cls: str) -> str:
     return GP_CN.get(cls, cls.removeprefix("GREAT_PERSON_CLASS_").title())
+
+
+# 社区公认值得抢的伟人（knowledge/topics/great_people.md），按类型名关键字匹配
+GP_TIPS = {
+    "ROCKEFELLER": "每回合石油 + 商路金币，不少玩家认为是最强伟人",
+    "KOROLEV": "直接完成一个太空项目，科技胜利必抢",
+    "SAGAN": "后期相当于一个免费太空项目",
+    "DA_VINCI": "每个工作坊 +3 文化",
+    "WATT": "送工作坊和工厂，工厂加成",
+    "TESLA": "工厂加成更大、范围更广",
+    "HYPATIA": "送图书馆，每个图书馆 +1 科技，前期很强",
+    "QASIM": "很强的治疗光环，打仗时很关键",
+    "NELSON": "送灯塔和造船厂，海战侧翼加成强",
+    "RAJENDRA": "永久海军战斗加成，海图上很强",
+    "JAMES_YOUNG": "提前显示石油，没有石油时很有用",
+}
+
+
+def gp_tip(individual: str) -> str:
+    u = individual.upper()
+    return next((v for k, v in GP_TIPS.items() if k in u), "")

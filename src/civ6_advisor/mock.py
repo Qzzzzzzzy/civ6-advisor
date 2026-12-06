@@ -169,7 +169,7 @@ def _mock_extras():
 
     return parse_extras([
         "TRADE|2|1|1",
-        "GP|GREAT_PERSON_CLASS_SCIENTIST|希帕提娅|60|52|4.0|false",
+        "GP|GREAT_PERSON_CLASS_SCIENTIST|希帕提娅|60|52|4.0|false|GREAT_PERSON_INDIVIDUAL_HYPATIA",
         "GP|GREAT_PERSON_CLASS_PROPHET|老子|40|12|1.0|false",
         "STRAT|RESOURCE_IRON|20|50|2|3",
         "LUX|RESOURCE_SILK|2",

@@ -59,6 +59,11 @@ from civ6_advisor.rules import Finding, Priority, analyze, game_phase
 
 IS_WIN = sys.platform == "win32"
 MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
+EXTRAS_EVERY = 3  # 补充数据（贸易、大人物、资源库存、交易）每几回合读一次，少读一点降低游戏崩溃风险
+
+
+def sit_turn_gap(extras, turn: int) -> int:
+    return abs(turn - (extras.turn or 0))
 POLL_SECONDS = 3.0
 NEW_TURN_SETTLE = 4.0  # 新回合稳定几秒后再读取
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
@@ -141,6 +146,7 @@ class GameWorker(QObject):
         self._kb_force = False
         self.playstyle: str | None = None  # 开启的流派 id
         self._last_sit: Situation | None = None
+        self._extras = None  # 贸易/大人物/资源库存/交易：变化慢，每 EXTRAS_EVERY 回合读一次
         self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
 
     @Slot()
@@ -295,13 +301,18 @@ class GameWorker(QObject):
                     return
             if turn != self._last_turn or self._force:
                 self.status.emit(f"第 {turn} 回合，读取中…")
-                sit = self._run(collect_situation(self._game))
+                cached = self._extras
+                fresh = cached is None or sit_turn_gap(cached, turn) >= EXTRAS_EVERY or self._force
+                sit = self._run(collect_situation(self._game, extras=True if fresh else cached))
+                if sit.extras is not None:
+                    self._extras = sit.extras
                 self._emit(sit)
                 if self.want_kb:
                     self._ensure_kb(sit)
             self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
         except Exception as e:  # noqa: BLE001
             self._game = None
+            self._extras = None
             self._last_turn = None
             self._cleaned = False
             self._ready_since = 0.0

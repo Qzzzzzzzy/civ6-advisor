@@ -159,6 +159,21 @@ def mock_situation() -> Situation:
     )
     return Situation(
         overview=ov, civ=civ, settle_spots=settle_spots, production_options=production_options, facts=facts, cities=cities, units=units, threats=threats, tech=tech, diplomacy=diplomacy,
-        notifications=notifications, rivals=rivals, government=government, governors=governors, envoys=envoys,
+        extras=_mock_extras(), notifications=notifications, rivals=rivals, government=government, governors=governors, envoys=envoys,
         pantheon=pantheon,
     )
+
+
+def _mock_extras():
+    from civ6_advisor.extras import parse_extras
+
+    return parse_extras([
+        "TRADE|2|1|1",
+        "GP|GREAT_PERSON_CLASS_SCIENTIST|希帕提娅|60|52|4.0|false",
+        "GP|GREAT_PERSON_CLASS_PROPHET|老子|40|12|1.0|false",
+        "STRAT|RESOURCE_IRON|20|50|2|3",
+        "LUX|RESOURCE_SILK|2",
+        "LUX|RESOURCE_WINE|1",
+        "DEAL|阿兹特克|RESOURCE|0|RESOURCE_COTTON|1|2",
+        "DEAL|阿兹特克|RESOURCE|1|RESOURCE_SILK|1|2",
+    ], turn=68)

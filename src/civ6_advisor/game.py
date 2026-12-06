@@ -16,6 +16,7 @@ from civ_mcp.connection import GameConnection
 from civ_mcp.game_state import GameState
 
 from civ6_advisor.civ_info import CIV_IDENTITY_LUA, CivIdentity, parse_identity
+from civ6_advisor.extras import EXTRAS_LUA, Extras, parse_extras
 from civ6_advisor.facts import FACTS_LUA, EmpireFacts, parse_facts
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,13 @@ class ReadOnlyGame:
         with step("读科技市政/资源/地形统计"):
             return parse_facts(await self._gs.conn.execute_read(FACTS_LUA, timeout=8.0))
 
+    async def get_extras(self, turn: int = 0) -> Extras:
+        """贸易路线、大人物、战略资源、奢侈品、交易到期（固定的只读查询，InGame 环境）。"""
+        from civ6_advisor.steplog import step
+
+        with step("读贸易/大人物/资源库存/交易"):
+            return parse_extras(await self._gs.conn.execute_write(EXTRAS_LUA, timeout=8.0), turn)
+
     def __getattr__(self, name: str) -> Any:
         if name not in READ_ONLY_METHODS:
             raise AttributeError(f"军师模式只允许读取，禁止调用 {name}")
@@ -116,6 +124,7 @@ class Situation:
     district_spots: dict = field(default_factory=dict)  # city_id -> (区域类型, [DistrictPlacement 最多 3 个])
     pantheon: object | None = None  # lq.PantheonStatus：有没有万神殿、可选信仰
     playstyle: str | None = None  # 玩家开启的流派 id（playstyles.py），None = 常规推荐
+    extras: Extras | None = None  # 贸易路线、大人物、资源库存、交易（每隔几回合读一次，中间沿用）
     free_swap: bool = False  # 本回合刚完成市政：换政策卡免费（coach.Tracker 跨回合比较得出）
     errors: list[str] = field(default_factory=list)  # 部分查询失败时记录
     taken_at: float = field(default_factory=time.time)
@@ -124,7 +133,7 @@ class Situation:
 MAX_PROD_CITIES = 8
 
 
-async def collect_situation(game: ReadOnlyGame) -> Situation:
+async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = True) -> Situation:
     """依次采集各项数据。单项失败不影响整体，失败原因记在 errors 里。
 
     连接层内部有锁，命令本来就是串行的，所以这里不并发。
@@ -152,6 +161,10 @@ async def collect_situation(game: ReadOnlyGame) -> Situation:
     await grab("civ", game.get_civ_identity)
     await grab("facts", game.get_facts)
     await grab("pantheon", game.get_pantheon_status)
+    if extras is True:
+        await grab("extras", lambda: game.get_extras(overview.turn))
+    elif isinstance(extras, Extras):
+        sit.extras = extras  # 沿用前几回合读到的
     # 读可生产列表（含金币价格）：空闲城市和首都优先，最多 8 座城，用来给出"能造的/买得起的"推荐
     def _prio(c):
         idle = (c.currently_building or "").lower() in ("", "nothing", "none")

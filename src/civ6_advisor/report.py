@@ -102,11 +102,39 @@ def findings_block(findings: list[Finding], limit: int | None = None) -> str:
     return "## 需要处理的事项（按优先级）\n" + body + more
 
 
+def extras_section(sit: Situation) -> str:
+    """贸易、大人物、资源库存、交易（每几回合读一次）。"""
+    x = sit.extras
+    if x is None:
+        return ""
+    from civ6_advisor.extras import gp_cn
+    from civ6_advisor.names import resource_cn
+
+    lines = [f"## 贸易 / 大人物 / 资源（第 {x.turn} 回合读取）"]
+    if x.trade_capacity is not None:
+        act = x.trade_active if x.trade_active is not None and x.trade_active >= 0 else "?"
+        lines.append(f"- 商路：{act}/{x.trade_capacity}，商人 {x.traders} 个")
+    gps = sorted(x.great_people, key=lambda g: -(g.points / g.cost if g.cost else 0))[:5]
+    if gps:
+        lines.append("- 大人物：" + "；".join(
+            f"{gp_cn(g.cls)}{g.name} {g.points}/{g.cost}" + ("（可招募）" if g.can_recruit else "") for g in gps))
+    if x.strategic:
+        lines.append("- 战略资源：" + "；".join(
+            f"{resource_cn(s.resource)} {s.amount}/{s.cap}（+{s.per_turn} -{s.demand}）" for s in x.strategic))
+    if x.luxuries:
+        lines.append("- 奢侈品：" + "、".join(f"{resource_cn(r)}×{n}" for r, n in x.luxuries.items()))
+    if x.deals:
+        lines.append("- 交易：" + "；".join(
+            f"{d.partner}{'←' if d.from_me else '→'}{resource_cn(d.resource) if d.resource else d.kind}"
+            + (f"（剩 {d.turns_left} 回合）" if d.turns_left >= 0 else "") for d in x.deals[:8]))
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 def full_brief(sit: Situation, findings: list[Finding]) -> str:
     from civ6_advisor.playstyles import brief_section
 
     parts = [header(sit), civ_section(sit), brief_section(sit), city_table(sit), resources_section(sit),
-             findings_block(findings)]
+             extras_section(sit), findings_block(findings)]
     parts = [p for p in parts if p]
     if sit.errors:
         parts.append("## 数据缺失\n部分数据读取失败，相关分析可能不完整：\n- " + "\n- ".join(sit.errors))

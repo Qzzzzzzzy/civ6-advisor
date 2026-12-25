@@ -1367,13 +1367,13 @@ class Overlay(QWidget, DragMixin):
         if IS_WIN and not self._hotkeys_ok:
             hwnd = int(self.winId())
             mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
-            ok = all(
-                user32.RegisterHotKey(hwnd, hid, mods, vk)
-                for hid, vk in ((HOTKEY_CLICK_THROUGH, VK_F1), (HOTKEY_TOGGLE, VK_F2), (HOTKEY_ASK, VK_F3))
-            )
+            # 逐个注册：一个被占用不影响另外两个
+            taken = [name for hid, vk, name in ((HOTKEY_CLICK_THROUGH, VK_F1, "F1"), (HOTKEY_TOGGLE, VK_F2, "F2"),
+                                                (HOTKEY_ASK, VK_F3, "F3"))
+                     if not user32.RegisterHotKey(hwnd, hid, mods, vk)]
             self._hotkeys_ok = True
-            if not ok:
-                self.notify("有快捷键被其他软件占用了，可以用托盘菜单代替", 12)
+            if taken:
+                self.notify(f"快捷键 Ctrl+Shift+{'、'.join(taken)} 被其他软件占用了，可以用托盘菜单代替", 12)
             _set_ex(hwnd, GWL_EXSTYLE, _get_ex(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE)
 
     def nativeEvent(self, event_type, message):

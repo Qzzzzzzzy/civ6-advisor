@@ -35,6 +35,7 @@ def win(app, tmp_path, monkeypatch):
     monkeypatch.setattr(ov.GameWorker, "_tick", lambda self: None)  # 不去连真实游戏
     w = ov.Overlay(quit_on_close=False)
     w.show()
+    w._notice_until = 0.0  # 离屏窗口注册不了快捷键，忽略那条提示
     yield w
     w.quit_on_close = False
     w._quitting = True

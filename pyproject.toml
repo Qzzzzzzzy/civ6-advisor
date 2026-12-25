@@ -1,6 +1,6 @@
 [project]
 name = "civ6-advisor"
-version = "0.1.0"
+version = "0.3.0"
 description = "文明6 实时军师：只读取游戏数据，分析局势并推荐下一步（MCP Server）"
 readme = "README.md"
 license = "MIT"
@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.20,<2",  # civ6-mcp 也基于 v1 的 FastMCP
     # 复用 civ6-mcp 的 FireTuner 连接层和 Lua 查询（MIT 协议）
-    "civ6-mcp @ https://github.com/lmwilki/civ6-mcp/archive/dd2019056371b92ea4854e879ddf05a8cad95e8a.zip",  # 固定版本，安装不需要 git
+    "civ6-mcp @ https://github.com/lmwilki/civ6-mcp/archive/0b3baba8a78cdf91be2268953e5ea870b10a83a0.zip",  # 固定版本，安装不需要 git
 ]
 
 [project.optional-dependencies]

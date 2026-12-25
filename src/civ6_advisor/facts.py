@@ -109,6 +109,49 @@ for _, city in p:GetCities():Members() do
   end end
 end
 for k, n in pairs(cnt) do print("TERR|" .. k .. "|" .. n) end
+-- 能砍出生产力的地貌/资源（树林、雨林、石头…）：城市、坐标、基础产量、缺的科技
+pcall(function()
+  local removes, harvests = {}, {}
+  pcall(function()
+    for r in GameInfo.Feature_Removes() do
+      if r.YieldType == "YIELD_PRODUCTION" then removes[r.FeatureType] = r.Yield end
+    end
+  end)
+  pcall(function()
+    for r in GameInfo.Resource_Harvests() do
+      if r.YieldType == "YIELD_PRODUCTION" then harvests[r.ResourceType] = {r.Amount, r.PrereqTech} end
+    end
+  end)
+  local n = 0
+  for _, city in p:GetCities():Members() do
+    local cname = Locale.Lookup(city:GetName()):gsub("|", "/")
+    local cx, cy = city:GetX(), city:GetY()
+    for dy = -3, 3 do for dx = -3, 3 do
+      local plot = Map.GetPlot(cx + dx, cy + dy)
+      if n < 60 and plot and plot:GetOwner() == me and Map.GetPlotDistance(cx, cy, plot:GetX(), plot:GetY()) <= 3 then
+        local mine = true
+        pcall(function()
+          local owner = Cities.GetPlotPurchaseCity(plot)
+          if owner then mine = owner:GetID() == city:GetID() end
+        end)
+        if mine and plot:GetImprovementType() < 0 and plot:GetDistrictType() < 0 then
+          local f = plot:GetFeatureType() >= 0 and GameInfo.Features[plot:GetFeatureType()] or nil
+          if f and removes[f.FeatureType] then
+            n = n + 1
+            print("CHOP|" .. cname .. "|" .. plot:GetX() .. "|" .. plot:GetY() .. "|" .. f.FeatureType .. "|"
+                  .. removes[f.FeatureType] .. "|" .. (hasTech(f.RemoveTech) and 1 or 0))
+          end
+          local r = plot:GetResourceType() >= 0 and GameInfo.Resources[plot:GetResourceType()] or nil
+          if r and harvests[r.ResourceType] then
+            n = n + 1
+            print("CHOP|" .. cname .. "|" .. plot:GetX() .. "|" .. plot:GetY() .. "|" .. r.ResourceType .. "|"
+                  .. harvests[r.ResourceType][1] .. "|" .. (hasTech(harvests[r.ResourceType][2]) and 1 or 0))
+          end
+        end
+      end
+    end end
+  end
+end)
 local okM, myMil = pcall(function() return p:GetStats():GetMilitaryStrength() end)
 if okM and myMil then print("MIL|" .. math.floor(myMil)) end
 print("""
@@ -130,11 +173,22 @@ class ResourceTile:
 
 
 @dataclass
+class ChopTile:
+    city: str
+    x: int
+    y: int
+    what: str  # FEATURE_FOREST / RESOURCE_STONE
+    base: int  # 游戏开局时的产量，随科技/市政进度上涨
+    can_now: bool
+
+
+@dataclass
 class EmpireFacts:
     techs: set[str] = field(default_factory=set)
     civics: set[str] = field(default_factory=set)
     resources: list[ResourceTile] = field(default_factory=list)
     terrain: dict[str, int] = field(default_factory=dict)  # 城市 3 格内地形/地貌/资源计数
+    chops: list[ChopTile] = field(default_factory=list)  # 能砍出生产力的格子
     military: int | None = None  # 游戏算的我方军力（和对手的军力同一口径）
 
     def count(self, *keys: str) -> int:
@@ -164,6 +218,12 @@ def parse_facts(lines: list[str]) -> EmpireFacts:
             f.military = int(parts[1])
         elif parts[0] == "TERR" and len(parts) >= 3 and parts[2].isdigit():
             f.terrain[parts[1]] = int(parts[2])
+        elif parts[0] == "CHOP" and len(parts) >= 7:
+            try:
+                f.chops.append(ChopTile(parts[1], int(parts[2]), int(parts[3]), parts[4],
+                                        int(float(parts[5])), parts[6] == "1"))
+            except ValueError:
+                continue
         elif parts[0] == "RES" and len(parts) >= 9:
             try:
                 f.resources.append(ResourceTile(parts[1], int(parts[2]), int(parts[3]), parts[4],

@@ -200,6 +200,13 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
     if prof and prof.religion == "必需" and not o.our_religion and not any(_has_district(c, "DISTRICT_HOLY_SITE") for c in sit.cities):
         unique = next((u for u, g in UNIQUE_DISTRICT_OF.items() if g == "DISTRICT_HOLY_SITE" and avail is not None and u in avail), None)
         add(unique or "DISTRICT_HOLY_SITE", 40, f"{prof.name}需要宗教，全国还没有圣地")
+    # 正在打折的专业区：现在放下就锁定低价
+    if sit.extras is not None:
+        cheap = {d.type: d.discount for d in sit.extras.discounted()}
+        for item in [i for i in cands if i.startswith("DISTRICT_")]:
+            off = cheap.get(UNIQUE_DISTRICT_OF.get(item, item))
+            if off:
+                add(item, 5, f"正打折 -{off}%，放下就锁价")
     # 流派：路线上的生产项加分（威胁时不加，安全第一）
     _style_prod(sit, city, add, avail, threatened)
     # 马里/葡萄牙：建筑靠买，锤子用来出单位和区域

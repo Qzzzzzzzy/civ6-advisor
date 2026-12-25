@@ -11,10 +11,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-EXTRAS_LUA = r"""
+from civ_mcp.lua._helpers import SENTINEL
+
+EXTRAS_LUA = (
+    r"""
 local me = Game.GetLocalPlayer()
 local p = Players[me]
-if p == nil then print("ERR|no player") return end
+if p == nil then print("ERR|no player") print("---END---") return end
 local function clean(s) return (tostring(s or ""):gsub("|", "/")) end
 
 -- 贸易路线
@@ -112,7 +115,67 @@ pcall(function()
     end
   end
 end)
-"""
+
+-- 时代：当前是什么时代、离下个时代几回合、有没有没选的着力点（原版没有这套系统，读不到就跳过）
+pcall(function()
+  local eras = Game.GetEras()
+  local age = "NORMAL"
+  if eras:HasHeroicGoldenAge(me) then age = "HEROIC"
+  elseif eras:HasGoldenAge(me) then age = "GOLDEN"
+  elseif eras:HasDarkAge(me) then age = "DARK" end
+  local cd = -1
+  pcall(function() cd = eras:GetNextEraCountdown() + 1 end)
+  local allowed, active = 0, {}
+  pcall(function() allowed = eras:GetPlayerNumAllowedCommemorations(me) or 0 end)
+  pcall(function() active = eras:GetPlayerActiveCommemorations(me) or {} end)
+  local n = 0
+  for _ in ipairs(active) do n = n + 1 end
+  print("ERA|" .. age .. "|" .. cd .. "|" .. allowed .. "|" .. n)
+  for _, a in ipairs(active) do
+    local row = GameInfo.CommemorationTypes[a]
+    if row then print("DEDON|" .. row.CommemorationType) end
+  end
+  for _, i in ipairs(eras:GetPlayerCommemorateChoices(me) or {}) do
+    local row = GameInfo.CommemorationTypes[i]
+    if row then
+      local name, gold, norm = "", "", ""
+      pcall(function() name = clean(Locale.Lookup(row.CategoryDescription)) end)
+      pcall(function() gold = clean(Locale.Lookup(row.GoldenAgeBonusDescription)) end)
+      pcall(function() norm = clean(Locale.Lookup(row.NormalAgeBonusDescription)) end)
+      print("DEDCH|" .. row.CommemorationType .. "|" .. name .. "|" .. gold:gsub("[\r\n]+", " ") .. "|" .. norm:gsub("[\r\n]+", " "))
+    end
+  end
+end)
+
+-- 区域打折：每种专业区解锁没有、放了几个、建成几个（特色区域算到它替代的那种）
+pcall(function()
+  local MODEL = "COST_PROGRESSION_NUM_UNDER_AVG_PLUS_TECH"
+  local generic = {}
+  for r in GameInfo.DistrictReplaces() do generic[r.CivUniqueDistrictType] = r.ReplacesDistrictType end
+  local placed, done = {}, {}
+  for _, d in p:GetDistricts():Members() do
+    local row = GameInfo.Districts[d:GetType()]
+    if row and row.CostProgressionModel == MODEL then
+      local k = generic[row.DistrictType] or row.DistrictType
+      placed[k] = (placed[k] or 0) + 1
+      if d:IsComplete() then done[k] = (done[k] or 0) + 1 end
+    end
+  end
+  for row in GameInfo.Districts() do
+    if row.CostProgressionModel == MODEL and generic[row.DistrictType] == nil and row.TraitType == nil then
+      local ok = true
+      if row.PrereqTech then ok = p:GetTechs():HasTech(GameInfo.Technologies[row.PrereqTech].Index) end
+      if ok and row.PrereqCivic then ok = p:GetCulture():HasCivic(GameInfo.Civics[row.PrereqCivic].Index) end
+      local k = row.DistrictType
+      print("DIST|" .. k .. "|" .. (ok and 1 or 0) .. "|" .. (placed[k] or 0) .. "|" .. (done[k] or 0)
+            .. "|" .. (row.CostProgressionParam1 or 0))
+    end
+  end
+end)
+print("""
+    + f'"{SENTINEL}"'
+    + ")\n"
+)
 
 
 @dataclass
@@ -154,6 +217,23 @@ class DealEntry:
 
 
 @dataclass
+class Dedication:
+    type: str  # COMMEMORATION_INFRASTRUCTURE
+    name: str
+    golden: str  # 黄金时代效果（游戏原文）
+    normal: str
+
+
+@dataclass
+class DistrictCount:
+    type: str
+    unlocked: bool
+    placed: int  # 已放下（含在造）
+    done: int  # 已建成
+    discount: int  # 打折幅度（%）
+
+
+@dataclass
 class Extras:
     trade_capacity: int | None = None
     trade_active: int | None = None  # -1 = 读不到
@@ -162,7 +242,35 @@ class Extras:
     strategic: list[Stockpile] = field(default_factory=list)
     luxuries: dict[str, int] = field(default_factory=dict)
     deals: list[DealEntry] = field(default_factory=list)
+    age: str = ""  # NORMAL / GOLDEN / HEROIC / DARK；空 = 没有时代系统（原版）或没读到
+    era_countdown: int = -1  # 还有几回合换时代（读取那一刻），倒计时没开始时 <= 0
+    ded_allowed: int = 0  # 这个时代能选几个着力点
+    ded_active: list[str] = field(default_factory=list)
+    ded_choices: list[Dedication] = field(default_factory=list)
+    districts: list[DistrictCount] = field(default_factory=list)
     turn: int = 0  # 读取时的回合
+
+    @property
+    def districts_done(self) -> int:
+        return sum(d.done for d in self.districts)
+
+    @property
+    def districts_unlocked(self) -> int:
+        return sum(1 for d in self.districts if d.unlocked)
+
+    def discounted(self) -> list[DistrictCount]:
+        """现在打折的专业区。条件（CivFanatics「District Discount Mechanism」）：
+        建成总数 >= 解锁种类数，并且 建成总数 / 解锁种类数 > 这种区域已放下的数量。"""
+        c, u = self.districts_done, self.districts_unlocked
+        if not u or c < u:
+            return []
+        return [d for d in self.districts if d.unlocked and d.discount > 0 and c / u > d.placed]
+
+    def countdown_at(self, turn: int) -> int | None:
+        """按现在的回合换算倒计时；没开始倒计时返回 None。"""
+        if self.era_countdown <= 0:
+            return None
+        return max(0, self.era_countdown - (turn - self.turn))
 
 
 def _int(s: str, default: int = 0) -> int:
@@ -190,6 +298,14 @@ def parse_extras(lines: list[str], turn: int = 0) -> Extras:
                 x.luxuries[p[1]] = _int(p[2])
             elif tag == "DEAL" and len(p) >= 7:
                 x.deals.append(DealEntry(p[1], p[2], p[3] == "1", p[4], _int(p[5]), _int(p[6], -1)))
+            elif tag == "ERA" and len(p) >= 5:
+                x.age, x.era_countdown, x.ded_allowed = p[1], _int(p[2], -1), _int(p[3])
+            elif tag == "DEDON" and len(p) >= 2:
+                x.ded_active.append(p[1])
+            elif tag == "DEDCH" and len(p) >= 5:
+                x.ded_choices.append(Dedication(p[1], p[2], p[3], p[4]))
+            elif tag == "DIST" and len(p) >= 6:
+                x.districts.append(DistrictCount(p[1], p[2] == "1", _int(p[3]), _int(p[4]), _int(p[5])))
         except (ValueError, IndexError):
             continue
     return x

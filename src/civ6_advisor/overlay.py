@@ -146,6 +146,8 @@ class GameWorker(QObject):
         self._kb_force = False
         self.playstyle: str | None = None  # 开启的流派 id
         self._last_sit: Situation | None = None
+        self.lite = False  # 省心模式：只读最基本的数据，降低游戏崩溃风险
+        self._last_era = ""
         self._extras = None  # 贸易/大人物/资源库存/交易：变化慢，每 EXTRAS_EVERY 回合读一次
         self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
 
@@ -217,6 +219,12 @@ class GameWorker(QObject):
             self._ensure_kb(self._last_sit)
 
     @Slot(bool)
+    def set_lite(self, on: bool):
+        self.lite = on
+        if on:
+            self._extras = None
+
+    @Slot(bool)
     def set_auto_mark(self, on: bool):
         self.auto_mark = on
         if not on and self._placed:
@@ -281,7 +289,8 @@ class GameWorker(QObject):
             if self._game is None:
                 self._game = ReadOnlyGame(os.environ.get("CIV6_HOST", "127.0.0.1"),
                                           int(os.environ.get("CIV6_PORT", "4318")))
-            turn = self._run(self._game.get_game_overview()).turn
+            ov = self._run(self._game.get_game_overview())
+            turn = ov.turn
             # 刚进对局时界面可能还没加载完（加载画面、"开始游戏"按钮）：确认界面层可用并稳定几秒后才开始读
             if not self._ready_since:
                 if not self._run(self._ingame_ready()):
@@ -302,8 +311,10 @@ class GameWorker(QObject):
             if turn != self._last_turn or self._force:
                 self.status.emit(f"第 {turn} 回合，读取中…")
                 cached = self._extras
-                fresh = cached is None or sit_turn_gap(cached, turn) >= EXTRAS_EVERY or self._force
-                sit = self._run(collect_situation(self._game, extras=True if fresh else cached))
+                fresh = cached is None or sit_turn_gap(cached, turn) >= EXTRAS_EVERY or self._force \
+                    or ov.era_name != self._last_era or cached.ded_allowed > len(cached.ded_active)  # 刚换时代/着力点没选：重新读
+                sit = self._run(collect_situation(self._game, extras=True if fresh else cached, lite=self.lite))
+                self._last_era = ov.era_name
                 if sit.extras is not None:
                     self._extras = sit.extras
                 self._emit(sit)
@@ -701,6 +712,7 @@ class Overlay(QWidget, DragMixin):
     request_rebuild_kb = Signal()
     request_playstyle = Signal(object)  # 流派 id 或 None
     request_want_kb = Signal(bool)
+    request_lite = Signal(bool)
     closed = Signal()
 
     def __init__(self, quit_on_close: bool = True):
@@ -755,11 +767,16 @@ class Overlay(QWidget, DragMixin):
         self.request_rebuild_kb.connect(self.worker.rebuild_kb)
         self.request_playstyle.connect(self.worker.set_playstyle)
         self.request_want_kb.connect(self.worker.set_want_kb)
+        self.request_lite.connect(self.worker.set_lite)
         self.set_ai_on(self.ai_on)  # 恢复上次的 AI 军师开关
         prev = steplog.last_unfinished()
         steplog.note("军师启动")
-        if prev:
-            self._set_status(f"⚠ 上次运行停在「{prev}」：如果游戏当时崩溃了，托盘「导出诊断报告」发给开发者")
+        if prev and not MOCK:
+            # 上次很可能是在读取时崩溃的：自动切到省心模式，玩家可以在托盘里关掉
+            self.act_lite.setChecked(True)
+            self._set_status(f"⚠ 上次读到「{prev}」时中断，已自动开启省心模式（少读数据更稳，托盘可关）。"
+                             "游戏确实崩溃过的话，托盘「导出诊断报告」发给开发者")
+        self.worker.lite = self.act_lite.isChecked()  # 线程还没启动，直接设
         self.thread.start()
 
     # ---------------- UI
@@ -931,6 +948,9 @@ class Overlay(QWidget, DragMixin):
         self.act_mark = QAction("地图插旗（实验：可能导致游戏不稳定）", menu, checkable=True)
         self.act_mark.setChecked(self.settings.value("map_pins", False, type=bool))
         self.act_mark.toggled.connect(self._set_auto_mark)
+        self.act_lite = QAction("省心模式（少读数据，游戏更稳，建议会少一些）", menu, checkable=True)
+        self.act_lite.setChecked(self.settings.value("lite", False, type=bool))
+        self.act_lite.toggled.connect(self._set_lite)
         act_ask = QAction("AI 军师", menu, checkable=True)
         act_ask.triggered.connect(lambda on: self.set_ai_on(on))
         self.act_ai = act_ask
@@ -955,7 +975,7 @@ class Overlay(QWidget, DragMixin):
         act_reset.triggered.connect(self._reset_position)
         act_quit = QAction("退出", menu)
         act_quit.triggered.connect(self.quit_app)
-        for a in (self.act_show, self.act_through, self.act_mark, act_clear, act_ask, act_review, self.act_teach,
+        for a in (self.act_show, self.act_through, self.act_lite, self.act_mark, act_clear, act_ask, act_review, self.act_teach,
                   act_teach_reset, act_copy, act_refresh, act_kb, act_diag, act_reset):
             menu.addAction(a)
         menu.addSeparator()
@@ -1230,7 +1250,8 @@ class Overlay(QWidget, DragMixin):
 
     def export_report(self):
         """诊断报告：环境、设置、最近读取日志、本回合采集错误。写文件并复制到剪贴板。"""
-        extra = {"AI 军师": "开" if self.ai_on else "关", "地图插旗": "开" if self.worker.auto_mark else "关"}
+        extra = {"AI 军师": "开" if self.ai_on else "关", "地图插旗": "开" if self.worker.auto_mark else "关",
+                 "省心模式": "开" if self.worker.lite else "关"}
         if self.sit:
             o = self.sit.overview
             extra["对局"] = f"第 {o.turn} 回合 · {self.sit.civ.civ_name if self.sit.civ else o.civ_name}"
@@ -1409,6 +1430,11 @@ class Overlay(QWidget, DragMixin):
     def _tray_activated(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.toggle_visible()
+
+    def _set_lite(self, on: bool):
+        self.settings.setValue("lite", on)
+        self.request_lite.emit(on)
+        self._set_status("省心模式已开启：只读基本数据，下回合生效" if on else "省心模式已关闭：恢复完整分析")
 
     def _set_auto_mark(self, on: bool):
         self.settings.setValue("map_pins", on)

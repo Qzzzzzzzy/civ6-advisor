@@ -133,10 +133,12 @@ class Situation:
 MAX_PROD_CITIES = 8
 
 
-async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = True) -> Situation:
+async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = True,
+                            lite: bool = False) -> Situation:
     """依次采集各项数据。单项失败不影响整体，失败原因记在 errors 里。
 
     连接层内部有锁，命令本来就是串行的，所以这里不并发。
+    lite=True（省心模式）：只读最基本的几项，跳过选址、区域、对手、商路伟人等较重的读取。
     """
     overview = await game.get_game_overview()  # 这个失败就没法分析了，直接抛
     sit = Situation(overview=overview)
@@ -154,13 +156,16 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
     await grab("tech", game.get_tech_civics)
     await grab("diplomacy", game.get_diplomacy)
     await grab("notifications", game.get_notifications)
-    await grab("rivals", game.get_rival_snapshot)
+    if not lite:
+        await grab("rivals", game.get_rival_snapshot)
     await grab("government", game.get_policies)
     await grab("governors", game.get_governors)
     await grab("envoys", game.get_city_states)
     await grab("civ", game.get_civ_identity)
     await grab("facts", game.get_facts)
     await grab("pantheon", game.get_pantheon_status)
+    if lite:
+        extras = None
     if extras is True:
         await grab("extras", lambda: game.get_extras(overview.turn))
     elif isinstance(extras, Extras):
@@ -171,12 +176,14 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
         capital = any(b.upper().removeprefix("BUILDING_") == "PALACE" for b in (c.buildings or []))
         return (not idle, not capital)
 
-    for c in sorted(sit.cities, key=_prio)[:MAX_PROD_CITIES]:
+    for c in sorted(sit.cities, key=_prio)[:2 if lite else MAX_PROD_CITIES]:
         if c is not None:
             try:
                 sit.production_options[c.city_id] = await game.list_city_production(c.city_id)
             except Exception as e:  # noqa: BLE001
                 sit.errors.append(f"production_options[{c.name}]: {e}")
+    if lite:
+        return sit
     if any("SETTLER" in u.unit_type.upper() for u in sit.units):
         await grab("settle_spots", game.get_global_settle_scan, lambda r: r[:5])
     await _district_spots(game, sit)

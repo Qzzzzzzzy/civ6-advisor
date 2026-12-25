@@ -165,47 +165,6 @@ def envoys(sit: Situation):  # 被 decisions.envoy_advice 取代
         )
 
 
-def _era_tips(sit: Situation) -> str:
-    """眼下就能做的加时代分的事（只列有把握的）。"""
-    tips = []
-    if any(getattr(t, "owner_id", -1) == 63 or "BARBARIAN" in t.unit_type.upper() for t in sit.threats):
-        tips.append("清掉附近的蛮族营地")
-    e = sit.envoys
-    if e and e.tokens_available > 0:
-        tips.append(f"把 {e.tokens_available} 个使者派出去，第一次当上城邦宗主有时代分")
-    if sit.pantheon is not None and not sit.pantheon.has_pantheon:
-        tips.append("选万神殿")
-    if any("SCOUT" in u.unit_type.upper() for u in sit.units):
-        tips.append("侦察兵继续探路，首次遇见文明/城邦、发现自然奇观都有分")
-    if not tips:
-        tips.append("建奇观、招募伟人、创立宗教、在新大陆建城")
-    return "现在能做的：" + "；".join(tips) + "。"
-
-
-@rule
-def era_score(sit: Situation):
-    o = sit.overview
-    if not o.era_dark_threshold:
-        return
-    if o.era_score < o.era_dark_threshold:
-        gap = o.era_dark_threshold - o.era_score
-        yield Finding(
-            Priority.MEDIUM,
-            "时代",
-            "时代分数不够，有进入黑暗时代的风险",
-            f"当前 {o.era_score}，避免黑暗时代需要 {o.era_dark_threshold}（还差 {gap}）。",
-            _era_tips(sit),
-        )
-    elif o.era_golden_threshold and o.era_golden_threshold - o.era_score <= 3:
-        yield Finding(
-            Priority.LOW,
-            "时代",
-            "离黄金时代只差一点",
-            f"当前 {o.era_score}，黄金时代需要 {o.era_golden_threshold}。",
-            "再拿几分就能进黄金时代。",
-        )
-
-
 @rule
 def religion(sit: Situation):
     o = sit.overview

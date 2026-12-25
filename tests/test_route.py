@@ -144,7 +144,20 @@ def test_next_goal_is_something_you_can_do_now():
     v = route.view(s)
     waiting = [g for g in v.goals if g.waiting]
     assert waiting and all("先要研究" in g.extra or "正在造" in g.extra for g in waiting)
-    assert v.next is not None and not v.next.waiting
+    assert v.next is not None and not v.next.waiting and not v.next.far  # 化学还要几十回合：等的时候先做别的
+    s = game_at(230, mult=0.6)  # 火箭学还没有，别说「太空项目 0/4」
+    assert route.view(s).next.goal.id != "launch"
+
+
+def test_there_is_always_a_next_goal_and_steps_only_go_forward():
+    """从开局走到飞船出发：每一回合都有一件事可做，第几步只会往前。"""
+    index = -1
+    for turn in range(2, 340, 14):
+        kw = {"launched": min(4, (turn - 275) // 12), "flown": max(0, turn - 325)} if turn >= 275 else {}
+        v = route.view(game_at(turn, mult=0.9, **kw))
+        assert v.index >= index and v.next is not None, turn
+        index = v.index
+    assert index == 4
 
 
 def test_first_turn_has_a_goal():

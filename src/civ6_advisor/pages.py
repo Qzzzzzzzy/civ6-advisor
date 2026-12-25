@@ -192,15 +192,20 @@ class RoadPage(_Page):
         nxt = v.next if now else None
         opened = self.open_goal if self.open_goal is not None else (nxt.goal.id if nxt else "")
         self.lay.addSpacing(3)
-        for s in goals:
-            self._goal(s, opened, s is nxt)
-        if now and nxt is None and goals:
+        if nxt:  # 最该做的那件永远排在最上面，不管它是这一步的还是前面落下的
+            self.add(label("现在最该做", "section"), 3)
+            self._goal(nxt, opened, True)
+            self.add(label("这一步要做到的", "section"), 5)
+        elif now and goals:
             self.add(label("这一步都做到了，照这样继续就行。", "good"), 3)
-        owed = v.owed if now else []
+        for s in goals:
+            if s is not nxt:
+                self._goal(s, opened, False)
+        owed = [s for s in v.owed if s is not nxt] if now else []
         if owed:
-            self.add(label("前面落下的，现在补也值得", "section"), 6)
+            self.add(label("前面落下的，现在补也值得", "section"), 5)
             for s in owed:
-                self._goal(s, opened, s is nxt)
+                self._goal(s, opened, False)
         if st.skip and now:
             self.add(label("先不用管：" + localize(st.skip), "dim"), 4)
         a = guide.find(READ[v.route.kind])

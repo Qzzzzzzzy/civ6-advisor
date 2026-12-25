@@ -197,7 +197,7 @@ def army(n: int, how: str, must: bool = True) -> Goal:
 
 def _tier(n: int, how: str) -> Goal:
     name = {1: "第一个正式政体", 2: "二级政体", 3: "三级政体"}[n]
-    return Goal(f"gov{n}", name, lambda x: None if x.tier is None else x.tier >= n, how, node={1: C + "POLITICAL_PHILOSOPHY"}.get(n, ""))
+    return Goal(f"gov{n}", name, lambda x: None if x.tier is None else x.tier >= n, how, node={1: C + "POLITICAL_PHILOSOPHY", 3: C + "CLASS_STRUGGLE"}.get(n, ""))
 
 
 SAFE = Stage("站稳脚跟", 1, "开局就三件事：看清周围有什么，别被蛮族打死，尽快有第二座城。", (
@@ -263,13 +263,13 @@ SCIENCE = Route("科技", "造宇航中心，把几个太空项目一个个做�
         FACTORY,
         know(T + "CHEMISTRY", "能造研究实验室"),
         building("RESEARCH_LAB", "CAMPUS", "大学后面就是它，通了电科技更多，附近要有发电厂或水坝。", 3, 0.4),
-        _tier(3, "推到「意识形态」后面那几个市政。科技路线常用共产主义，和平发展用民主也行。"),
+        _tier(3, "推到「阶级斗争」就能换共产主义，科技路线最常用；和平发展推「选举权」换民主也行。"),
         know(T + "ROCKETRY", "能造宇航中心和第一个太空项目"),
     ), "别分心抢宗教和文化；打仗只防守。军队也要升级，别让人看着好欺负。"),
     Stage("上太空", 230, "太空项目只能在有宇航中心的城里做，一个接一个。放在生产力最高的城，别的城继续出科技。", (
         district("SPACEPORT", "要放在平地上，丘陵不行。放在生产力最高的城，马上开工。"),
         Goal("launch", "太空项目", _launches, "宇航中心那座城一直造太空项目，别插别的。留着的树这时候砍，大工程师这时候用。",
-             lambda x: len(x.race.launches) if x.race and x.race.launches else 4, unit="个"),
+             lambda x: len(x.race.launches) if x.race and x.race.launches else 4, unit="个", first=FIRST["SPACEPORT"]),
         know(T + "OFFWORLD_MISSION", "能造激光站，让飞船飞得快一倍", "在远征出发前就研究好，出发后马上造激光站，能省二十多回合。", must=False),
         Goal("flight", "飞船飞了多远", _flight, "每回合飞 1 光年。每造好一座激光站，每回合多飞 1 光年；多一座宇航中心就能同时造两座。",
              lambda x: x.me.science_need if x.me and x.me.science_need else 50, unit="光年",
@@ -555,6 +555,7 @@ class GoalState:
     lack: list[str] = field(default_factory=list)  # 还缺的城
     extra: str = ""  # 「还差 3 项，约 12 回合」
     waiting: bool = False  # 要先研究别的，或者已经在造了：现在不用管它
+    far: bool = False  # 还要研究很久的科技市政：等的时候先做别的
 
     @property
     def count(self) -> str:
@@ -594,9 +595,9 @@ class View:
 
     @property
     def next(self) -> GoalState | None:
-        """现在最该做的一个目标：先补欠下的，再按顺序来；要等科技的往后放。"""
+        """现在最该做的一个目标：先补欠下的，再按顺序来。要等的往后放：总有一件现在就能动手的事。"""
         todo = [g for g in (*(g for g in self.owed if g.goal.must), *(g for g in self.goals if g.goal.must), *self.owed, *self.goals) if g.done is False]
-        return next((g for g in todo if not g.waiting), todo[0] if todo else None)
+        return min(todo, key=lambda g: (g.waiting, g.far), default=None)
 
     @property
     def step(self) -> str:
@@ -619,8 +620,8 @@ def _state(g: Goal, x: Ctx) -> GoalState | None:
         s.have, s.need, s.done = v, need, v >= need
     if g.node:
         s.text = text.replace("{name}", type_name(g.node, x.sit))
-        if s.done is False:
-            s.extra = distance_text(x.sit, g.node)
+        if s.done is False and (k := distance(x.sit, g.node)):
+            s.extra, s.far = _how_far(k), (k.turns or 99) > LONG
     if s.done is False and g.first and x.got(g.first) is False:
         s.waiting = True
         s.extra = f"先要研究「{type_name(g.first, x.sit)}」，{distance_text(x.sit, g.first) or '还没到'}"
@@ -685,10 +686,15 @@ def distance(sit: Situation, t: str) -> KeyState | None:
     return k
 
 
+LONG = 12  # 要研究这么多回合以上的，等的时候先做别的
+
+
 def distance_text(sit: Situation, t: str) -> str:
     k = distance(sit, t)
-    if k is None:
-        return ""
+    return _how_far(k) if k else ""
+
+
+def _how_far(k: KeyState) -> str:
     if k.vague:
         return k.vague
     when = f"，约 {k.turns} 回合" if k.turns else ""

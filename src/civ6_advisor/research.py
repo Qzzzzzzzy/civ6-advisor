@@ -251,7 +251,7 @@ def _style_bonus(sit: Situation) -> dict[str, tuple[float, str]]:
     return out
 
 
-def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: bool, style=None) -> Pick:
+def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: bool, style=None, hinted=()) -> Pick:
     tags = TAGS.get(p.type, ())
     why: list[tuple[float, str]] = []  # (加分, 理由)，最后按加分排序，最重要的理由排第一
 
@@ -279,10 +279,13 @@ def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: 
         add(*style[p.type])
     if eureka_first and p.boost_desc and not p.boosted:
         add(8, "尤里卡条件：" + p.boost_desc)
+    if p.type in hinted:
+        add(4, "游戏自带顾问也推荐")
     why.sort(key=lambda w: -w[0])
     p.reasons = list(dict.fromkeys(t for _, t in why))
     if p.unlocks:
-        first = "、".join(u.strip() for u in p.unlocks.split(",")[:2] if u.strip())
+        first = "、".join(u.strip().replace("Reveals ", "看见").replace("Project: ", "项目")
+                         for u in p.unlocks.split(",")[:2] if u.strip())
         if first:
             p.reasons.append("解锁" + first)
     return p
@@ -298,15 +301,16 @@ def tracks(sit: Situation) -> tuple[TrackState | None, TrackState | None]:
     res_need = _resource_needs(sit, prof)
     eureka_first = bool(prof and prof.has("eureka_first"))
     style = _style_bonus(sit)
+    h_tech, h_civic = (sit.hints.techs[:3], sit.hints.civics[:3]) if sit.hints else ((), ())
 
     techs = [
         _score(Pick(t.name, t.tech_type, t.turns, t.progress_pct, t.boosted, t.boost_desc, t.unlocks),
-               prof, need, res_need, eureka_first, style)
+               prof, need, res_need, eureka_first, style, h_tech)
         for t in st.available_techs
     ]
     civics = [
         _score(Pick(c.name, c.civic_type, c.turns, c.progress_pct, c.boosted, c.boost_desc, ""),
-               prof, need, res_need, eureka_first, style)
+               prof, need, res_need, eureka_first, style, h_civic)
         for c in st.available_civics
     ]
 

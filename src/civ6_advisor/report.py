@@ -19,9 +19,9 @@ def header(sit: Situation) -> str:
         f"- 城市 {o.num_cities} 座 · 总人口 {o.total_population} · 单位 {o.num_units} 个",
         f"- 金币 {o.gold:.0f}（{o.gold_per_turn:+.1f}/回合）· 科研 {o.science_yield:.1f} · 文化 {o.culture_yield:.1f} · 信仰 {o.faith:.0f}",
         f"- 正在研究：{o.current_research} · 正在推进：{o.current_civic}",
-        f"- 已探索陆地 {o.explored_land}/{o.total_land}"
-        + (f"（{o.explored_land * 100 // o.total_land}%）" if o.total_land else ""),
     ]
+    if o.total_land:
+        lines.append(f"- 已探索陆地约 {o.explored_land * 100 // o.total_land}%")
     if o.era_dark_threshold:
         lines.append(
             f"- 时代分 {o.era_score}（黑暗 <{o.era_dark_threshold}，黄金 ≥{o.era_golden_threshold}）"
@@ -142,12 +142,32 @@ def extras_section(sit: Situation) -> str:
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
+def hints_section(sit: Situation) -> str:
+    """游戏自带顾问的推荐：给大模型当参考，它的水平一般，不必照做。"""
+    h = sit.hints
+    if h is None:
+        return ""
+    from civ6_advisor.names import production_cn, type_name
+
+    lines = []
+    if h.techs or h.civics:
+        lines.append("- 科技市政：" + "、".join(type_name(t, sit) for t in h.techs[:3] + h.civics[:3]))
+    for c in sit.cities:
+        if h.builds.get(c.city_id):
+            lines.append(f"- {c.name}生产：" + "、".join(production_cn(x) for x in h.builds[c.city_id][:3]))
+    if h.settle:
+        lines.append("- 城址：" + "、".join(f"({x},{y})" for x, y in h.settle[:4]))
+    return "\n".join(["## 游戏自带顾问的推荐（仅供参考）", *lines]) if lines else ""
+
+
 def full_brief(sit: Situation, findings: list[Finding]) -> str:
     from civ6_advisor.playstyles import brief_section
 
     parts = [header(sit), civ_section(sit), brief_section(sit), city_table(sit), resources_section(sit),
-             extras_section(sit), victory_section(sit), findings_block(findings)]
+             extras_section(sit), hints_section(sit), victory_section(sit), findings_block(findings)]
     parts = [p for p in parts if p]
+    if sit.skipped:
+        parts.append("## 没读的数据\n以前读这几项时和游戏断开过，这次没读：" + "、".join(sit.skipped))
     if sit.errors:
         parts.append("## 数据缺失\n部分数据读取失败，相关分析可能不完整：\n- " + "\n- ".join(sit.errors))
     if strict_fog():

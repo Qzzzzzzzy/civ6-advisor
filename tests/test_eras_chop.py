@@ -98,12 +98,16 @@ def test_base_game_without_eras_is_quiet():
 
 def test_lite_mode_reads_less():
     class Fake:
+        skips = ()
+
         def __init__(self):
-            self.calls = []
+            self.calls, self._slow = [], {}
 
         def __getattr__(self, name):
             async def fn(*a, **k):
                 self.calls.append(name)
+                if name == "slow":
+                    return await a[2]()
                 if name == "get_game_overview":
                     return mock_situation().overview
                 if name == "get_cities":

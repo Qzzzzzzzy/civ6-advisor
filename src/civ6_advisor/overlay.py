@@ -18,12 +18,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import html
 import os
 import re
 import sys
 import time
+from concurrent.futures import CancelledError
 
 from PySide6.QtCore import QMetaObject, QObject, QPoint, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QFont, QPainter
@@ -44,18 +44,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from civ6_advisor import autoask, coach, llm, report, steplog, teach, theme
+from civ6_advisor import autoask, coach, gamenames, llm, report, steplog, teach, theme
 from civ6_advisor.kb import ensure_game_kb, get_kb
 from civ6_advisor.civs import profile_for
-from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
+from civ6_advisor.game import READ_ONLY_METHODS, ReadOnlyGame, Situation, collect_situation, refresh_parts
 from civ6_advisor.geo import Plot
-from civ6_advisor.guard import TurnBusy
+from civ6_advisor.guard import CoreBusy, TurnBusy
 from civ6_advisor.highlight import Highlighter, focus_plot
+from civ6_advisor.link import GameSlow, LuaError, NotCiv
+from civ6_advisor.loopthread import LoopThread
 from civ6_advisor.mute import Mutes, key
+from civ6_advisor.names import localize
 from civ6_advisor.production import city_overview, empire_status
 from civ6_advisor.playstyles import playstyle_for, progress
 from civ6_advisor.research import tracks
 from civ6_advisor.rules import Finding, Priority, analyze, game_phase
+from civ6_advisor.single import LinkTaken
+from civ6_advisor.skips import ESSENTIAL, Skips
 from civ6_advisor.victory import rivals_close, routes
 from civ6_advisor.widgets import (
     AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, ProgressRow, TrackStrip, CATEGORY_CHAR, button, clear_layout,
@@ -64,16 +69,14 @@ from civ6_advisor.widgets import (
 
 IS_WIN = sys.platform == "win32"
 MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
-EXTRAS_EVERY = 3  # 补充数据（贸易、大人物、资源库存、交易）每几回合读一次，少读一点降低游戏崩溃风险
-
-
-def sit_turn_gap(extras, turn: int) -> int:
-    return abs(turn - (extras.turn or 0))
-
-
 POLL_SECONDS = 3.0
+SOON_SECONDS = 1.0  # 刚轮到玩家、或者玩家刚动了手时，看得勤一点
 NEW_TURN_SETTLE = 3.0  # 轮到玩家后稳定几秒再读取
+IDLE_SETTLE = 1.0  # 游戏能告诉我们它忙不忙时，不忙了再稳定这么久就够
+SETTLE_MAX = 12.0  # 一直说自己在忙，也不能无限等
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
+SYNC_GAP = 6.0  # 两次重读之间至少隔这么久
+MAX_FAILS = 3  # 同一回合读错几次就不再自动重试
 MAX_FIRST = 5  # 「先做这些」一次最多列几条
 NOTICE_SECONDS = 8  # 操作反馈在状态栏停留多久
 AUTO_MARK_TOP = 5  # 新回合自动在地图上标出前几条建议的格子
@@ -82,49 +85,86 @@ AUTO_MARK_TOP = 5  # 新回合自动在地图上标出前几条建议的格子
 
 
 class GameWorker(QObject):
-    """在独立线程里跑 asyncio：轮询回合、采集分析、执行地图标记。游戏只允许一个连接，全部走这里。"""
+    """在独立线程里跑：轮询回合、采集分析、执行地图标记。游戏只允许一个连接，全部走这里。"""
 
     updated = Signal(object, object)  # Situation, list[Finding]
     status = Signal(str)  # 连接状态，每几秒刷新
     notice = Signal(str)  # 操作反馈，停留几秒
+    skips_changed = Signal(object)  # 哪几项因为断开过而不读了
 
     def __init__(self):
         super().__init__()
-        self._loop: asyncio.AbstractEventLoop | None = None
+        self._io: LoopThread | None = None
         self._game: ReadOnlyGame | None = None
-        self._last_turn: int | None = None
-        self._force = False
         self._timer: QTimer | None = None
+        self._stopping = False
+        self._force = False
+        self._last_turn: int | None = None
+        self._epoch = 0
+        self._ready_since = 0.0  # 连上并确认已在对局里的时间
+        self._pending_turn: int | None = None  # 新回合先等游戏处理完再读
+        self._pending_since = self._pending_first = 0.0
+        self._fails = 0  # 这一回合连续读错了几次
+        self._last_read = 0.0
+        self._sync: dict | None = None  # 上次读完时玩家的操作指纹
+        self._sync_seen: dict | None = None  # 指纹变了，等玩家停手
         self.auto_mark = False  # 地图插旗默认关闭：改地图标记有让游戏崩溃的风险
         self._placed = False  # 本次运行插过旗才需要清理
         self.want_kb = False  # 只有开了 AI 军师才导出游戏资料库（给 AI 用）
-        self._ready_since = 0.0  # 连上并确认已在对局里的时间
-        self._pending_turn: int | None = None  # 新回合先等游戏处理完再读
-        self._pending_since = 0.0
-        self._cleaned = False  # 连上后先清理一次（修复旧版本导致的灰屏）
         self._kb_checked = False
         self._kb_force = False
+        self._names_checked = False  # 游戏里的名字每次运行核对一次
         self.playstyle: str | None = None  # 开启的流派 id
         self._last_sit: Situation | None = None
         self.lite = False  # 省心模式：只读最基本的数据，降低游戏崩溃风险
-        self._last_era = ""
-        self._extras = None  # 贸易/大人物/资源库存/交易：变化慢，每 EXTRAS_EVERY 回合读一次
         self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
+
+    # ---------------- 开始、停下
 
     @Slot()
     def start(self):
-        self._loop = asyncio.new_event_loop()
+        if not MOCK:
+            gamenames.load()  # 上次从游戏里读到的名字
+        self._io = LoopThread()
         self._timer = QTimer()
         self._timer.timeout.connect(self._tick)
         self._timer.start(int(POLL_SECONDS * 1000))
         self._tick()
 
+    def abort(self):
+        """界面线程调用：打断正在进行的读取，好让 stop 尽快轮到。"""
+        self._stopping = True
+        if self._io:
+            self._io.cancel()
+
     @Slot()
     def stop(self):
+        """好好告别：清掉插过的旗，把连接正常关上。突然掐断连接可能让游戏跟着崩溃。"""
+        self._stopping = True
         if self._timer:
             self._timer.stop()
-        if self._placed:
-            self.clear_marks()  # 退出时删掉军师插的地图标记（没插过就不碰游戏）
+        if self._game is not None and not MOCK:
+            try:
+                if self._placed:
+                    self._run(Highlighter(self._game.conn).clear(fix_gray=True))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self._run(self._game.close())
+            except Exception:  # noqa: BLE001
+                pass
+        steplog.note("军师退出")
+        if self._io:
+            self._io.close()
+            self._io = None
+
+    def _run(self, coro):
+        if self._io is None:  # 已经退出了
+            coro.close()
+            raise CancelledError
+        return self._io.run(coro)
+
+    # ---------------- 界面来的请求
 
     @Slot()
     def rebuild_kb(self):
@@ -141,14 +181,17 @@ class GameWorker(QObject):
         self._kb_checked = True
         civ = sit.civ.civ_type if sit.civ else None
         try:
-            kb, rebuilt = self._run(ensure_game_kb(
-                self._game.conn, civ, force=self._kb_force,
-                progress=lambda t: self.notice.emit(f"正在建立本地资料库：{t}…（首次约 10-30 秒）")))
+            with steplog.step("导出资料库"):
+                kb, rebuilt = self._run(ensure_game_kb(
+                    self._game.conn, civ, force=self._kb_force,
+                    progress=lambda t: self.notice.emit(f"正在建立本地资料库：{t}…（首次约 10-30 秒）")))
             self._kb_force = False
             if rebuilt:
                 self.notice.emit(f"资料库已建立：{kb.stats()}")
-        except TurnBusy:
+        except (TurnBusy, GameSlow):
             self._kb_checked = False  # 没导完就结束回合了：下次再来
+        except CancelledError:
+            pass
         except Exception as e:  # noqa: BLE001
             self.notice.emit(f"资料库建立失败：{str(e)[:50]}（只用攻略库）")
 
@@ -157,10 +200,12 @@ class GameWorker(QObject):
         if MOCK or self._game is None:
             return
         try:
-            self._run(Highlighter(self._game.conn).clear(fix_gray=True))
+            with steplog.step("清除地图标记"):
+                self._run(Highlighter(self._game.conn).clear(fix_gray=True))
+            self._placed = False
             self.notice.emit("已清除地图标记")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            self.notice.emit(f"没能清除地图标记：{str(e)[:50]}")
 
     @Slot(object)
     def set_playstyle(self, pid):
@@ -183,8 +228,13 @@ class GameWorker(QObject):
     @Slot(bool)
     def set_lite(self, on: bool):
         self.lite = on
-        if on:
-            self._extras = None
+
+    @Slot()
+    def restore_skips(self):
+        """玩家在设置页点了「恢复」：以前断开过的那几项重新读。"""
+        (self._game.skips if self._game else Skips.default()).clear()
+        self.skips_changed.emit([])
+        self.refresh()
 
     @Slot(bool)
     def set_auto_mark(self, on: bool):
@@ -207,7 +257,10 @@ class GameWorker(QObject):
         if self._game is None:
             return
         try:
-            self._run(Highlighter(self._game.conn).look(fp))
+            with steplog.step("移动镜头"):
+                self._run(Highlighter(self._game.conn).look(fp))
+        except TurnBusy:
+            self.notice.emit("现在不是你的回合，等轮到你再看位置")
         except Exception as e:  # noqa: BLE001
             self.notice.emit(f"移动镜头失败：{str(e)[:50]}")
 
@@ -220,83 +273,181 @@ class GameWorker(QObject):
         if self._game is None:
             return
         try:
-            res = self._run(Highlighter(self._game.conn).show(plots, look=look, labels=labels))
+            with steplog.step("地图标记"):
+                res = self._run(Highlighter(self._game.conn).show(plots, look=look, labels=labels))
             self._placed = bool(plots)
             if look and "pins:0" in res and "look" in res:
                 self.notice.emit("镜头已移动（这个版本没能插地图标记）")
         except Exception as e:  # noqa: BLE001
             self.notice.emit(f"地图标记失败：{str(e)[:50]}")
 
-    def _run(self, coro):
-        return self._loop.run_until_complete(coro)
+    # ---------------- 轮询
+
+    def _soon(self, on: bool = True):
+        if self._timer:
+            ms = int((SOON_SECONDS if on else POLL_SECONDS) * 1000)
+            if self._timer.interval() != ms:
+                self._timer.setInterval(ms)
 
     def _tick(self):
+        if self._stopping:
+            return
+        soon = False
         try:
-            if MOCK:
-                from civ6_advisor.mock import mock_situation
-
-                if self._last_turn is None or self._force:
-                    self._emit(mock_situation())
-                self.status.emit("演示模式")
-                return
-            if self._game is None:
-                self._game = ReadOnlyGame(os.environ.get("CIV6_HOST", "127.0.0.1"),
-                                          int(os.environ.get("CIV6_PORT", "4318")))
-            tick = self._run(self._game.tick())  # 只问第几回合、是不是轮到玩家，几乎没有开销
-            if tick is None:
-                self._ready_since = 0.0
-                self.status.emit("等待进入对局…")
-                return
-            turn, mine = tick
-            # 刚进对局时界面可能还没加载完（加载画面、"开始游戏"按钮）：稳定几秒后才开始读
-            if not self._ready_since:
-                self._ready_since = time.time()
-            if time.time() - self._ready_since < FIRST_CONNECT_SETTLE:
-                self.status.emit("已进入对局，稍等几秒再读取…")
-                return
-            if not mine:
-                self._pending_turn = None
-                self.status.emit(f"第 {turn} 回合，其他文明行动中，轮到你再读")
-                return
-            if turn != self._last_turn and not self._force:
-                # 刚轮到玩家时游戏可能还在自动存档、弹窗口：等几秒再读
-                if self._pending_turn != turn:
-                    self._pending_turn, self._pending_since = turn, time.time()
-                    self.status.emit(f"第 {turn} 回合，马上开始读取…")
-                    return
-                if time.time() - self._pending_since < NEW_TURN_SETTLE:
-                    return
-            if turn != self._last_turn or self._force:
-                self.status.emit(f"第 {turn} 回合，读取中…")
-                cached = self._extras
-                fresh = cached is None or sit_turn_gap(cached, turn) >= EXTRAS_EVERY or self._force \
-                    or cached.ded_allowed > len(cached.ded_active)  # 着力点还没选：重新读
-                sit = self._run(collect_situation(self._game, extras=True if fresh else cached, lite=self.lite))
-                if not fresh and not self.lite and sit.overview.era_name != self._last_era:  # 刚换时代，缓存作废
-                    sit.extras = self._run(self._game.get_extras(turn))
-                self._last_era = sit.overview.era_name
-                if sit.extras is not None:
-                    self._extras = sit.extras
-                self._emit(sit)
-                if self.want_kb:
-                    self._ensure_kb(sit)
-            self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
+            soon = bool(self._step())
+        except CancelledError:
+            return
+        except CoreBusy as e:
+            self._pending_turn = None
+            self.status.emit(str(e))
         except TurnBusy:
             # 玩家在读取途中点了「下一回合」：这次作废，轮到玩家时会重新读
             self._pending_turn = None
             self.status.emit("回合结束了，等下次轮到你再读")
+        except GameSlow as e:
+            self.status.emit(str(e))  # 连接留着，下次接着等
+        except (LinkTaken, NotCiv) as e:
+            self._lost()
+            self.status.emit(f"未连接：{e}")
+        except ConnectionError:
+            self._lost()
+            self.status.emit("未连接文明6（需进入对局并开启 Tuner）")
         except Exception as e:  # noqa: BLE001
-            self._game = None
-            self._extras = None
-            self._last_turn = None
-            self._cleaned = False
-            self._ready_since = 0.0
-            self._kb_checked = False
-            msg = str(e)
-            self.status.emit("未连接文明6（需进入对局并开启 Tuner）" if "connect" in msg.lower() or "states not found" in msg
-                             else f"读取出错：{msg[:60]}")
+            self._fails += 1
+            steplog.note(f"读取出错（第 {self._fails} 次）：{type(e).__name__}: {str(e)[:160]}")
+            self.status.emit(f"读取出错：{str(e)[:60]}")
         finally:
             self._force = False
+            if self._game is not None and not MOCK:
+                self._tell_losses()
+            self._soon(soon)
+
+    def _lost(self):
+        self._last_turn = self._pending_turn = None
+        self._ready_since = 0.0
+        self._kb_checked = False
+        self._sync = self._sync_seen = None
+
+    def _tell_losses(self):
+        new = self._game.note_losses()
+        shown = [x for x in new if x in self._game.skips]
+        if shown:
+            self.notice.emit(f"读「{'、'.join(shown)}」时和游戏断开了，以后先不读它。设置页可以恢复")
+        if new:
+            self.skips_changed.emit(self._game.skips.labels())
+
+    def _step(self) -> bool:
+        """轮询一次。返回 True 表示马上还有事，下次早点来看。"""
+        if MOCK:
+            from civ6_advisor.mock import mock_situation
+
+            if self._last_turn is None or self._force:
+                self._emit(mock_situation())
+            self.status.emit("演示模式")
+            return False
+        if self._game is None:
+            self._game = ReadOnlyGame(os.environ.get("CIV6_HOST", "127.0.0.1"), int(os.environ.get("CIV6_PORT", "4318")))
+            if self._game.skips.labels():
+                self.skips_changed.emit(self._game.skips.labels())
+        now = time.time()
+        t = self._run(self._game.tick())  # 只问第几回合、是不是轮到玩家，几乎没有开销
+        if t is None:
+            self._ready_since = 0.0
+            self._last_turn = None  # 再进来时可能是另一个存档，哪怕回合数一样也要重读
+            self.status.emit("等待进入对局…")
+            return False
+        if self._game.epoch != self._epoch:  # 没回主菜单，直接读了另一个存档
+            self._epoch, self._last_turn = self._game.epoch, None
+        # 刚进对局时界面可能还没加载完（加载画面、"开始游戏"按钮）：稳定几秒后才开始读
+        if not self._ready_since:
+            self._ready_since = now
+        if now - self._ready_since < FIRST_CONNECT_SETTLE:
+            self.status.emit("已进入对局，稍等几秒再读取…")
+            return False
+        if not t.mine:
+            self._pending_turn = None
+            self.status.emit(f"第 {t.turn} 回合，其他文明行动中，轮到你再读")
+            return False
+        if t.turn == self._last_turn and not self._force:
+            return self._follow(t, now)
+        if not self._force:
+            if self._pending_turn == t.turn and self._fails >= MAX_FAILS:
+                self.status.emit("这回合读取出错，下回合再试。也可以点「刷新」")
+                return False
+            if not self._settled(t, now):
+                return True
+        self._read_all(t.turn)
+        return False
+
+    def _settled(self, t, now: float) -> bool:
+        """刚轮到玩家时游戏可能还在自动存档、弹窗口：等它停下来再读。"""
+        if self._pending_turn != t.turn:
+            self._pending_turn, self._fails = t.turn, 0
+            self._pending_since = self._pending_first = now
+            self.status.emit(f"第 {t.turn} 回合，马上开始读取…")
+            return False
+        flags = self._game.conn.flags
+        if t.busy(flags) and now - self._pending_first < SETTLE_MAX:
+            self._pending_since = now
+            return False
+        return now - self._pending_since >= (IDLE_SETTLE if flags else NEW_TURN_SETTLE)
+
+    def _fingerprint(self) -> dict | None:
+        """玩家现在的操作指纹。读不到就算了，只是建议不会自动消失。"""
+        if self.lite or READ_ONLY_METHODS["get_sync"] in self._game.skips:
+            return None
+        try:
+            return self._run(self._game.get_sync())
+        except LuaError as e:
+            steplog.note(f"读不到操作指纹：{str(e)[:120]}")
+            return None
+
+    def _read_all(self, turn: int) -> None:
+        self.status.emit(f"第 {turn} 回合，读取中…")
+        t0 = time.time()
+        self._sync, self._sync_seen = self._fingerprint(), None  # 先记下来：读取途中玩家动了手，下次能发现
+        sit = self._run(collect_situation(self._game, lite=self.lite, fresh=self._force))
+        self._fails = 0
+        self._last_read = time.time()
+        self._emit(sit)
+        steplog.note(f"第 {turn} 回合读完，用了 {self._last_read - t0:.1f} 秒")
+        self._ensure_names()
+        if self.want_kb:
+            self._ensure_kb(sit)
+        self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
+
+    def _ensure_names(self):
+        """第一次读完以后核对一次名字；换了就用新名字重新出一遍建议。"""
+        if self._names_checked:
+            return
+        self._names_checked = True
+        try:
+            if self._run(self._game.get_names()) and self._last_sit is not None:
+                self._emit(self._last_sit)
+        except (TurnBusy, GameSlow):
+            self._names_checked = False  # 没读完就结束回合了：下次再来
+        except LuaError as e:
+            steplog.note(f"读不到游戏里的名字：{str(e)[:120]}")
+
+    def _follow(self, t, now: float) -> bool:
+        """这回合已经读过：看看玩家动了什么，只重读变了的那几项，处理掉的建议就自己消失。"""
+        self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
+        if self._sync is None or self._last_sit is None or self.lite:
+            return False
+        if t.busy(self._game.conn.flags):  # 单位正在走、战斗正在结算
+            return True
+        fp = self._fingerprint()
+        changed = {k for k, v in (fp or {}).items() if v != self._sync.get(k)}
+        if not changed:
+            self._sync_seen = None
+            return False
+        if fp != self._sync_seen or now - self._last_read < SYNC_GAP:  # 玩家还在操作，等他停手
+            self._sync_seen = fp
+            return True
+        sit = self._run(refresh_parts(self._game, self._last_sit, changed, lite=self.lite))
+        self._sync, self._sync_seen, self._last_read = fp, None, time.time()
+        self._emit(sit)
+        return False
 
     def _emit(self, sit: Situation):
         sit.playstyle = self.playstyle
@@ -305,6 +456,8 @@ class GameWorker(QObject):
         extra = self.tracker.observe(sit)  # 先跑：会标记"本回合免费换卡"，规则要用
         findings = analyze(sit) + extra
         findings.sort(key=lambda f: (f.priority, f.category))
+        for f in findings:
+            f.title, f.detail, f.action = localize(f.title), localize(f.detail), localize(f.action)
         self.updated.emit(sit, findings)
         if self.auto_mark:
             plots = [p for f in findings[:AUTO_MARK_TOP] if f.category != "文明" for p in f.plots]
@@ -388,6 +541,7 @@ class Overlay(QWidget, DragMixin):
     request_playstyle = Signal(object)  # 流派 id 或 None
     request_want_kb = Signal(bool)
     request_lite = Signal(bool)
+    request_restore_skips = Signal()
     closed = Signal()
 
     TABS = ("本回合", "城市", "文明", "设置")
@@ -455,6 +609,9 @@ class Overlay(QWidget, DragMixin):
         self.request_playstyle.connect(self.worker.set_playstyle)
         self.request_want_kb.connect(self.worker.set_want_kb)
         self.request_lite.connect(self.worker.set_lite)
+        self.request_restore_skips.connect(self.worker.restore_skips)
+        self.worker.skips_changed.connect(self.on_skips)
+        QApplication.instance().aboutToQuit.connect(self.shutdown)  # 注销、关机时也要好好断开
         if self.ai_on:
             self.set_ai_on(True)  # 恢复上次的 AI 军师开关
         if self.settings.value("mini", False, type=bool):
@@ -462,10 +619,15 @@ class Overlay(QWidget, DragMixin):
         prev = steplog.last_unfinished()
         steplog.note("军师启动")
         if prev and not MOCK:
-            # 上次很可能是在读取时崩溃的：自动切到省心模式，玩家可以在设置里关掉
-            self.act_lite.setChecked(True)
-            self.notify(f"上次读到「{prev}」时中断，已自动开启省心模式（设置页可关）。"
-                        "如果是游戏崩溃，请在设置页导出诊断报告发给开发者", 40)
+            # 上次读到一半连军师自己也没了（死机、断电、被强制关闭）：先不读那一项
+            item = steplog.group(prev)
+            if item in ESSENTIAL:
+                self.act_lite.setChecked(True)
+                how = "已自动开启省心模式（设置页可关）"
+            else:
+                Skips.default().add(item)
+                how = "这次先不读它（设置页可恢复）"
+            self.notify(f"上次读到「{item}」时中断，{how}。如果是游戏崩溃，请在设置页导出诊断报告发给开发者", 40)
         self.worker.lite = self.act_lite.isChecked()  # 线程还没启动，直接设
         self.thread.start()
 
@@ -639,6 +801,16 @@ class Overlay(QWidget, DragMixin):
         check(self.act_lite, "省心模式", "少读一些数据，游戏更稳；选址、商路、伟人、对手相关的建议会少。")
         check(self.act_mark, "在地图上插旗（实验）", "点「看位置」时插上标记。可能让游戏不稳定，遇到闪退请关掉。")
 
+        self.skip_box = QFrame()
+        self.skip_box.setObjectName("panel")
+        sb = QHBoxLayout(self.skip_box)
+        sb.setContentsMargins(10, 8, 8, 8)
+        self.skip_text = label("", "dim")
+        sb.addWidget(self.skip_text, 1)
+        sb.addWidget(button("恢复", tip="重新读这几项", on=self.request_restore_skips.emit), 0, Qt.AlignTop)
+        self.skip_box.hide()
+        lay.addWidget(self.skip_box)
+
         section("工具")
         for pair in ((("本局复盘", self.show_review, "这局到目前为止最常见的失误和改进方法"),
                       ("复制局势简报", self.copy_brief, "粘贴给任何聊天 AI，让它帮你分析")),
@@ -786,6 +958,12 @@ class Overlay(QWidget, DragMixin):
             self.status.style().unpolish(self.status)
             self.status.style().polish(self.status)
 
+    @Slot(object)
+    def on_skips(self, labels):
+        """有几项因为「读它时游戏断开过」不再读了：在设置页说明，可以恢复。"""
+        self.skip_box.setVisible(bool(labels))
+        self.skip_text.setText(f"读「{'、'.join(labels)}」时和游戏断开过，现在不读它，相关建议会少。" if labels else "")
+
     @Slot(str)
     def notify(self, text: str, seconds: float = NOTICE_SECONDS):
         self._notice_until = time.time() + seconds
@@ -850,6 +1028,10 @@ class Overlay(QWidget, DragMixin):
         lay.addSpacing(18)
         lay.addWidget(label(title, "h2"))
         lay.addSpacing(6)
+        if self._conn.startswith("未连接："):  # 知道具体原因：直接说，别让玩家照着步骤白忙
+            lay.addWidget(label(self._conn.removeprefix("未连接：") + "。"))
+            lay.addStretch()
+            return
         for i, t in enumerate(CONNECT_STEPS, 1):
             row = QHBoxLayout()
             row.setSpacing(9)
@@ -1195,7 +1377,10 @@ class Overlay(QWidget, DragMixin):
                             if path else "没找到 AppOptions.txt")
         except Exception as e:  # noqa: BLE001
             extra["显示设置"] = f"读取失败：{e}"
-        path = steplog.report(extra)
+        game = self.worker._game
+        if game is not None:
+            extra |= game.describe()
+        path = steplog.report(extra, samples=dict(game.conn.samples) if game is not None else None)
         QApplication.clipboard().setText(path.read_text(encoding="utf-8"))
         self.notify(f"诊断报告已保存到 {path}，内容也已复制，可以直接粘贴发送")
 
@@ -1451,6 +1636,15 @@ class Overlay(QWidget, DragMixin):
         if r.bottom() > scr.bottom():
             self.move(r.x(), max(scr.top(), scr.bottom() - r.height()))
 
+    def shutdown(self):
+        """停掉后台线程，把和游戏的连接正常关上。可以重复调用。"""
+        if not self.thread.isRunning():
+            return
+        self.worker.abort()
+        QMetaObject.invokeMethod(self.worker, "stop", Qt.BlockingQueuedConnection)
+        self.thread.quit()
+        self.thread.wait(2000)
+
     def closeEvent(self, e):
         # 只有「退出」才真正关闭；其他关闭请求（如 Alt+F4）都隐藏到托盘
         if not self._quitting:
@@ -1461,9 +1655,7 @@ class Overlay(QWidget, DragMixin):
         if IS_WIN:
             for hid in (HOTKEY_CLICK_THROUGH, HOTKEY_TOGGLE, HOTKEY_ASK):
                 user32.UnregisterHotKey(int(self.winId()), hid)
-        QMetaObject.invokeMethod(self.worker, "stop", Qt.BlockingQueuedConnection)
-        self.thread.quit()
-        self.thread.wait(2000)
+        self.shutdown()
         self.tray.hide()
         super().closeEvent(e)
         self.closed.emit()

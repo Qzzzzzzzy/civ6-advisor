@@ -19,6 +19,8 @@ import logging
 import os
 import sys
 import time
+from contextlib import asynccontextmanager
+from dataclasses import replace
 
 from civ_mcp import narrate as nr
 from mcp.server.fastmcp import FastMCP
@@ -26,13 +28,16 @@ from mcp.server.fastmcp import FastMCP
 from civ6_advisor import report
 from civ6_advisor.guard import TurnBusy
 from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
+from civ6_advisor.link import GameSlow, NotCiv, NotInGame
 from civ6_advisor.names import unit_cn
 from civ6_advisor.rules import analyze
+from civ6_advisor.single import LinkTaken
 
 log = logging.getLogger("civ6_advisor")
 
 MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
 CACHE_TTL = 8.0  # 秒；同一次提问里多次调用工具时复用快照
+IDLE_CLOSE = 90.0  # 这么久没人问就先断开：游戏只接受一个连接，别一直占着，让悬浮窗能连
 
 CATEGORIES = ("军事", "城市", "经济", "科技文化", "单位", "外交", "宗教", "时代", "通知")
 
@@ -53,17 +58,54 @@ ADVISOR_PROMPT = """你是一位精通《文明6》的军师，正在实时观�
 边界：你只能读取数据和提建议，不能替玩家操作游戏。工具里看不到的信息（迷雾里的东西）不要编造。
 """
 
-mcp = FastMCP("civ6-advisor", instructions=ADVISOR_PROMPT)
-
 _game: ReadOnlyGame | None = None
 _cache: tuple[float, Situation] | None = None
+_used_at = 0.0
+_closer: asyncio.Task | None = None
+
+
+async def _close_game() -> None:
+    """正常断开。突然掐断连接可能让游戏跟着崩溃。"""
+    if _game is not None:
+        await _game.close()
+
+
+async def _close_when_idle() -> None:
+    while (left := _used_at + IDLE_CLOSE - time.monotonic()) > 0:
+        await asyncio.sleep(left)
+    await _close_game()
+
+
+@asynccontextmanager
+async def _lifespan(_server):
+    try:
+        yield
+    finally:
+        await _close_game()
+
+
+mcp = FastMCP("civ6-advisor", instructions=ADVISOR_PROMPT, lifespan=_lifespan)
 
 
 def _get_game() -> ReadOnlyGame:
-    global _game
+    global _game, _used_at, _closer
     if _game is None:
         _game = ReadOnlyGame(os.environ.get("CIV6_HOST", "127.0.0.1"), int(os.environ.get("CIV6_PORT", "4318")))
+    _used_at = time.monotonic()
+    if _closer is None or _closer.done():
+        _closer = asyncio.ensure_future(_close_when_idle())
     return _game
+
+
+async def _ready() -> ReadOnlyGame:
+    """确认在对局里、轮到玩家，再去读。"""
+    game = _get_game()
+    tick = await game.tick()
+    if tick is None:
+        raise NotInGame
+    if not tick.mine:
+        raise TurnBusy
+    return game
 
 
 async def _situation(fresh: bool = False) -> Situation:
@@ -75,21 +117,22 @@ async def _situation(fresh: bool = False) -> Situation:
 
         sit = mock_situation()
     else:
-        sit = await collect_situation(_get_game())
+        sit = await collect_situation(await _ready())
     _cache = (time.time(), sit)
     return sit
 
 
 def _friendly_error(e: Exception) -> str:
     msg = str(e)
-    if isinstance(e, TurnBusy):
+    if isinstance(e, (TurnBusy, GameSlow, NotInGame, LinkTaken, NotCiv)):
         return msg + "。"
-    if isinstance(e, ConnectionError) or "connect" in msg.lower():
+    if isinstance(e, ConnectionError):
         return (
             "连不上文明6。请检查：\n"
-            "1. 游戏已经进入对局（不是主菜单）\n"
+            "1. 游戏正在运行，已经进入对局（不是主菜单）\n"
             "2. 已开启 Tuner（Windows：游戏设置里的“Tuner (disables achievements)”；Mac/Linux：AppOptions.txt 里 EnableTuner 1），并重启了游戏\n"
-            "3. Windows 需安装 Civilization VI SDK；FireTuner.exe 没有同时开着\n"
+            "3. 官方 SDK 里的 FireTuner.exe 没有同时开着（游戏只接受一个连接）\n"
+            "4. 都没问题还是连不上：在 Steam 库的「工具」里装 Civilization VI SDK 再试（多数电脑不需要）\n"
             f"原始错误：{msg}"
         )
     return f"读取失败：{msg}"
@@ -181,7 +224,7 @@ async def get_cities_detail() -> str:
 
     async def run():
         sit = await _situation()
-        return nr.narrate_cities(sit.cities)
+        return nr.narrate_cities([replace(c, districts=getattr(c, "district_plots", [])) for c in sit.cities])
 
     return await _safe(run)
 
@@ -195,7 +238,11 @@ async def get_production_options(city_id: int) -> str:
     """
     if m := _mock_unavailable():
         return m
-    return await _safe(lambda: _narr(_get_game().list_city_production(city_id), nr.narrate_city_production))
+
+    async def run():
+        return nr.narrate_city_production(await (await _ready()).list_city_production(city_id))
+
+    return await _safe(run)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -257,7 +304,7 @@ async def get_builder_tasks() -> str:
         return m
 
     async def run():
-        tasks, builders = await _get_game().get_builder_tasks()
+        tasks, builders = await (await _ready()).get_builder_tasks()
         return nr.narrate_builder_tasks(tasks, builders)
 
     return await _safe(run)
@@ -270,7 +317,7 @@ async def get_settle_spots() -> str:
         return m
 
     async def run():
-        cands = await _get_game().get_global_settle_scan()
+        cands = await (await _ready()).get_global_settle_scan()
         return nr.narrate_settle_candidates(cands) if cands else "已探索区域里没有合适的城址，需要继续探索。"
 
     return await _safe(run)
@@ -288,7 +335,7 @@ async def get_district_placement(city_id: int, district_type: str) -> str:
         return m
 
     async def run():
-        res = await _get_game().get_district_advisor(city_id, district_type)
+        res = await (await _ready()).get_district_advisor(city_id, district_type)
         return res if isinstance(res, str) else nr.narrate_district_advisor(res, district_type)
 
     return await _safe(run)
@@ -299,11 +346,11 @@ async def get_victory_progress() -> str:
     """各文明在科技/文化/宗教/外交/征服胜利上的进度。"""
     if m := _mock_unavailable():
         return m
-    return await _safe(lambda: _narr(_get_game().get_victory_progress(), nr.narrate_victory_progress))
 
+    async def run():
+        return nr.narrate_victory_progress(await (await _ready()).get_victory_progress())
 
-async def _narr(coro, fn):
-    return fn(await coro)
+    return await _safe(run)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -363,10 +410,11 @@ def advisor_prompt() -> str:
 async def _cli_brief() -> None:
     try:
         sit = await _situation(fresh=True)
+        print(report.full_brief(sit, analyze(sit)))
     except Exception as e:  # noqa: BLE001
         print(_friendly_error(e))
-        return
-    print(report.full_brief(sit, analyze(sit)))
+    finally:
+        await _close_game()
 
 
 async def _cli_watch(interval: float = 3.0) -> None:
@@ -379,10 +427,10 @@ async def _cli_watch(interval: float = 3.0) -> None:
                 ov_turn = (await _situation(fresh=True)).overview.turn
             else:
                 tick = await _get_game().tick()
-                if tick is None or not tick[1]:
+                if tick is None or not tick.mine:
                     await asyncio.sleep(interval)
                     continue
-                ov_turn = tick[0]
+                ov_turn = tick.turn
             if ov_turn != last_turn:
                 last_turn = ov_turn
                 sit = await _situation(fresh=True)
@@ -405,8 +453,14 @@ def main() -> None:
     if cmd == "brief":
         asyncio.run(_cli_brief())
     elif cmd == "watch":
+        async def watch():
+            try:
+                await _cli_watch()
+            finally:
+                await _close_game()
+
         try:
-            asyncio.run(_cli_watch())
+            asyncio.run(watch())
         except KeyboardInterrupt:
             pass
     else:

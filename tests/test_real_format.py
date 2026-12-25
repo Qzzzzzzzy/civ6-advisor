@@ -5,8 +5,8 @@ import asyncio
 import pytest
 from real_format import MARKS, city, fake_game, lines
 
-from civ6_advisor import report
-from civ6_advisor.game import cities_query, collect_situation
+from civ6_advisor import queries, report
+from civ6_advisor.game import collect_situation
 from civ6_advisor.production import _has_district, empire_status, suggest_for_city
 from civ6_advisor.rules import analyze
 
@@ -23,7 +23,7 @@ def titles(sit):
 def test_everything_reads_without_errors():
     sit, g = collect()
     assert sit.errors == []
-    assert {k for k, _ in g._gs.conn.sent} >= {k for _, k in MARKS} - {"settle", "district"}
+    assert {k for k, _ in g._gs.conn.sent} >= {k for _, k in MARKS} - {"settle", "district", "sync"}
     assert [k for k, _ in g._gs.conn.sent].count("cities") == 1  # 没有上游的重复读取
 
 
@@ -100,7 +100,7 @@ def test_governor_fallback_without_precise():
     sit, _ = collect(broken={"precise"})
     assert {p.level for p in sit.governors.appointed[0].available_promotions} == {1}
     assert all(c.amenities == 0 for c in sit.cities)  # 读不到就不报，不能乱报
-    assert any("precise" in e for e in sit.errors)
+    assert any("宜居度和晋升" in e for e in sit.errors)
 
 
 def test_dark_age_card_is_never_filler():
@@ -138,7 +138,7 @@ def test_pantheon_cost_follows_game():
 
 
 def test_city_query_never_touches_the_queue():
-    assert "RemoveAt" not in cities_query()
+    assert "RemoveAt" not in queries.fallback_cities() and "RemoveAt" not in queries.CITIES_LUA
 
 
 @pytest.mark.parametrize("key", sorted({k for _, k in MARKS} - {"overview"}))

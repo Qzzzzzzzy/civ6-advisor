@@ -1,6 +1,15 @@
-"""常见单位、资源的中文名（游戏内部类型名 → 中文）。没收录的保持原样。"""
+"""游戏内部类型名 → 玩家看得懂的名字。
+
+优先用从玩家自己的游戏里读到的名字（gamenames.py），和屏幕上看到的一字不差；
+还没读到时用下面手写的译名，没收录的保持原样。
+"""
 
 from __future__ import annotations
+
+import re
+
+GAME: dict[str, str] = {}  # 从游戏里读到的：UNIT_BUILDER → 建造者
+_swap: tuple[re.Pattern, dict[str, str]] | None = None
 
 UNITS = {
     "WARRIOR": "勇士", "SLINGER": "投石兵", "ARCHER": "弓箭手", "SPEARMAN": "枪兵", "HEAVY_CHARIOT": "重型战车",
@@ -38,12 +47,12 @@ RESOURCES = {
 
 def unit_cn(unit_type: str) -> str:
     key = unit_type.upper().removeprefix("UNIT_").removeprefix("BARBARIAN_")
-    return UNITS.get(key, key.replace("_", " ").title())
+    return GAME.get(f"UNIT_{key}") or UNITS.get(key, key.replace("_", " ").title())
 
 
 def resource_cn(name: str) -> str:
     key = name.upper().removeprefix("RESOURCE_")
-    return RESOURCES.get(key, key.title())
+    return GAME.get(f"RESOURCE_{key}") or RESOURCES.get(key, key.title())
 
 
 BUILDINGS = {
@@ -98,6 +107,8 @@ def production_cn(item: str | None) -> str:
         return ""
     if item == "UNKNOWN":
         return "城市项目"
+    if item in GAME:
+        return GAME[item]
     if item.startswith("UNIT_"):
         return unit_cn(item)
     if item.startswith("BUILDING_"):
@@ -149,11 +160,13 @@ def type_name(t: str, sit=None) -> str:
         for o in sit.tech.available_civics:
             if o.civic_type == t:
                 return o.name
+    if t in GAME:
+        return GAME[t]
     try:
         from civ6_advisor.kb import get_kb
 
         n = get_kb().names.get(t)
-        if n:
+        if n and n != t:
             return n
     except Exception:  # noqa: BLE001
         pass
@@ -168,3 +181,43 @@ def type_name(t: str, sit=None) -> str:
     for pre in ("TECHNOLOGY_", "TECH_", "CIVIC_", "IMPROVEMENT_"):
         t = t.removeprefix(pre)
     return t.replace("_", " ").title()
+
+
+# ------------------------------------------------------------------ 用游戏里的叫法
+
+# 又是名字又是平常说话用的词，不在句子里替换
+_PLAIN_WORDS = {"市场", "银行", "机场", "工厂", "商人", "骑士", "步兵", "骑兵", "港口", "运河", "社区", "石头", "黄金", "间谍", "大学", "火炮"}
+
+
+def _own_names() -> dict[str, str]:
+    """手写的译名：类型名 → 中文。"""
+    from civ6_advisor.facts import IMPROVEMENT_CN
+
+    return ({f"UNIT_{k}": v for k, v in UNITS.items()} | {f"BUILDING_{k}": v for k, v in BUILDINGS.items()}
+            | {f"DISTRICT_{k}": v for k, v in DISTRICTS.items()} | {f"RESOURCE_{k}": v for k, v in RESOURCES.items()}
+            | {k: v for k, v in IMPROVEMENT_CN.items()})
+
+
+def use_game_names(table: dict[str, str]) -> None:
+    """换上从游戏里读到的名字。规则里写死的句子也会跟着换（localize）。"""
+    global _swap
+    GAME.clear()
+    GAME.update({str(k): str(v) for k, v in table.items()})
+    own = _own_names()
+    known = {v: k for k, v in own.items()}  # 译名 → 类型名
+    change = {cn: GAME[t] for cn, t in known.items()
+              if t in GAME and GAME[t] != cn and len(cn) >= 2 and cn not in _PLAIN_WORDS and list(own.values()).count(cn) == 1}
+    if not change:
+        _swap = None
+        return
+    # 所有译名从长到短一起匹配：「长枪兵」先认出来，就不会把里面的「枪兵」换掉；游戏里的叫法也算已知，不会换两次
+    words = sorted({*known, *change.values()}, key=len, reverse=True)
+    _swap = re.compile("|".join(re.escape(w) for w in words if len(w) >= 2)), change
+
+
+def localize(text: str) -> str:
+    """把一句话里手写的译名换成玩家游戏里的叫法。"""
+    if _swap is None or not text:
+        return text
+    pat, change = _swap
+    return pat.sub(lambda m: change.get(m[0], m[0]), text)

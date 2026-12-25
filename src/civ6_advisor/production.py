@@ -12,7 +12,7 @@ from civ6_advisor.buildings import building_score, project_score, wonder_score
 from civ6_advisor.civs import ResolvedProfile, profile_for
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import hex_distance
-from civ6_advisor.names import is_idle, production_cn
+from civ6_advisor.names import GAME, is_idle, production_cn
 from civ6_advisor.precise import hostile_ids, is_builder
 from civ6_advisor.rules.base import game_phase
 
@@ -275,6 +275,15 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
             if s.item.startswith("BUILDING_"):
                 s.score -= 15
                 s.reasons.append(f"{prof.name}手造建筑吃亏，最好用钱买")
+    # 游戏自带顾问（生产列表里带推荐图标的那几项）：和我们想的一样就多一分把握；我们没主意时听它的
+    hinted = sit.hints.builds.get(city.city_id, []) if sit.hints and not threatened else []
+    nothing = not cands
+    for item in hinted[:3]:
+        if item in cands:
+            cands[item].score += 4
+            cands[item].reasons.append("游戏自带顾问也推荐")
+        elif nothing:
+            add(item, 8, "游戏自带顾问推荐")
     out = sorted(cands.values(), key=lambda s: (-s.score, s.turns or 99))
     for s in out:
         s.reasons = list(dict.fromkeys(s.reasons))
@@ -351,7 +360,7 @@ def _develop(sit: Situation, city, st: dict, add, avail, prof) -> None:
 
 def _has_cn(item: str) -> bool:
     n = production_cn(item)
-    return bool(n) and not n.isascii()
+    return item in GAME or bool(n) and not n.isascii()
 
 
 def _style_prod(sit: Situation, city, add, avail, threatened: bool):

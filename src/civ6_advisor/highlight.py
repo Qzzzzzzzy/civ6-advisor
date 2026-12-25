@@ -67,13 +67,13 @@ _REMOVE_OURS = (
     "local removed = 0 "
     "local others = {} "  # 玩家自己的标记所在格子，不覆盖
     "pcall(function() "
-    "  local pins = cfg:GetMapPins() "
-    "  for _, pin in pairs(pins) do "
+    "  local ours = {} "  # 先记下来再删：一边遍历一边删会漏
+    "  for _, pin in pairs(cfg:GetMapPins()) do "
     "    local n = pin:GetName() or '' "
-    "    if string.sub(n, 1, #PREFIX) == PREFIX then "
-    "      cfg:DeleteMapPin(pin:GetID()) removed = removed + 1 "
+    "    if string.sub(n, 1, #PREFIX) == PREFIX then ours[#ours + 1] = pin:GetID() "
     "    else others[pin:GetHexX() .. ',' .. pin:GetHexY()] = true end "
     "  end "
+    "  for _, id in ipairs(ours) do cfg:DeleteMapPin(id) removed = removed + 1 end "
     "end) "
 )
 
@@ -120,18 +120,23 @@ def build_highlight(plots: Iterable[Plot], look_at: Plot | None = None, labels: 
                 parts.append(f"pcall(function() UI.AddWorldViewText(0, {lua_str(p.label)}, {int(p.x)}, {int(p.y)}, 0) end) ")
     if look_at:
         parts.append(
-            f"do local okp, lp = pcall(function() return Map.GetPlot({int(look_at.x)}, {int(look_at.y)}) end) "
-            "if okp and lp then if pcall(function() UI.LookAtPlot(lp) end) then table.insert(res, 'look') end end end "
+            _look(look_at)
         )
     parts.append(f'print("HL|" .. table.concat(res, ",")) print("{SENTINEL}")')
     return "".join(parts)
 
 
+def _look(p: Plot) -> str:
+    """和官方 Tuner 面板同样的写法。先确认格子存在，坐标出界会出事。"""
+    x, y = int(p.x), int(p.y)
+    return (f"do local ok, there = pcall(function() return Map.GetPlot({x}, {y}) ~= nil end) "
+            f"if ok and there and pcall(function() UI.LookAtPlot({x}, {y}) end) then table.insert(res, 'look') end end ")
+
+
 def build_look(plot: Plot) -> str:
     """只移动镜头，不改任何游戏数据（最安全）。"""
     return (
-        f"local res = {{}} do local okp, lp = pcall(function() return Map.GetPlot({int(plot.x)}, {int(plot.y)}) end) "
-        "if okp and lp then if pcall(function() UI.LookAtPlot(lp) end) then table.insert(res, 'look') end end end "
+        "local res = {} " + _look(plot) +
         f'print("HL|" .. table.concat(res, ",")) print("{SENTINEL}")'
     )
 

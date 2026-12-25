@@ -147,16 +147,49 @@ def _rejoin(parts) -> list[str]:
     return _ITEM.findall(",".join(parts or []))
 
 
-def normalize(sit, x: Precise | None) -> None:
-    """就地校正一份刚采集的局势。每份局势只调用一次。"""
-    from civ6_advisor.geo import hex_distance, set_wrap
+ALL_PARTS = frozenset({"cities", "units", "government", "governors", "tech"})
 
-    x = x or Precise()
-    set_wrap(x.wrap)
+
+def normalize(sit, x: Precise | None, parts=ALL_PARTS) -> None:
+    """就地校正刚读到的那几项。每份数据只能校正一次，沿用的旧数据不要放进 parts。"""
+    from civ6_advisor.geo import set_wrap
+
+    if x:
+        set_wrap(x.wrap)
+    else:
+        x = Precise()
+    if "cities" in parts:
+        _cities(sit, x)
+    if "units" in parts:
+        for u in sit.units:
+            if u.unit_id in x.promotable:
+                u.needs_promotion = True
+    if "government" in parts and sit.government and (sit.government.government_type or "").upper() == "NONE":
+        sit.government.government_type = ""
+    if "governors" in parts and sit.governors:
+        for g in sit.governors.appointed:
+            ok = x.governors.get(g.governor_type)
+            g.available_promotions = [
+                p for p in g.available_promotions or []
+                if (p.promotion_type in ok if ok is not None else p.level == 1)]
+    if "tech" in parts and sit.tech:
+        # 上游的市政回合数用总价去除，没扣掉已有进度
+        cul = sit.overview.culture_yield
+        for c in sit.tech.available_civics:
+            if cul > 0 and c.cost > 0:
+                c.turns = max(1, math.ceil(c.cost * (100 - min(c.progress_pct, 100)) / 100 / cul))
+    if x.pantheon_cost or parts is ALL_PARTS:
+        sit.pantheon_cost = x.pantheon_cost or round(25 * (sit.overview.speed_cost_multiplier or 100) / 100)
+
+
+def _cities(sit, x: Precise) -> None:
+    from civ6_advisor.geo import hex_distance
+
     hostile = hostile_ids(sit)
     enemy_at = {(t.x, t.y) for t in sit.threats if t.owner_id in hostile}
     for c in sit.cities:
         raw = c.districts or []
+        c.district_plots = [d for d in raw if "@" in d]  # 带坐标的原样留一份，给 civ6-mcp 的叙述函数用
         taken = {(int(m[1]), int(m[2])) for d in raw if (m := _AT.search(d))} | {(c.x, c.y)}
         c.districts = ["DISTRICT_CITY_CENTER"] + [d.split("@")[0] for d in raw if "CITY_CENTER" not in d]
         # 资源被城市或区域压住以后已经生效，不用再改良
@@ -168,21 +201,3 @@ def normalize(sit, x: Precise | None) -> None:
         c.attack_targets = [t for t in c.attack_targets or [] if (m := _AT.search(t))
                             and (int(m[1]), int(m[2])) in enemy_at
                             and hex_distance(c.x, c.y, int(m[1]), int(m[2])) <= 2]
-    for u in sit.units:
-        if u.unit_id in x.promotable:
-            u.needs_promotion = True
-    if sit.government and (sit.government.government_type or "").upper() == "NONE":
-        sit.government.government_type = ""
-    if sit.governors:
-        for g in sit.governors.appointed:
-            ok = x.governors.get(g.governor_type)
-            g.available_promotions = [
-                p for p in g.available_promotions or []
-                if (p.promotion_type in ok if ok is not None else p.level == 1)]
-    if sit.tech:
-        # 上游的市政回合数用总价去除，没扣掉已有进度
-        cul = sit.overview.culture_yield
-        for c in sit.tech.available_civics:
-            if cul > 0 and c.cost > 0:
-                c.turns = max(1, math.ceil(c.cost * (100 - min(c.progress_pct, 100)) / 100 / cul))
-    sit.pantheon_cost = x.pantheon_cost or round(25 * (sit.overview.speed_cost_multiplier or 100) / 100)

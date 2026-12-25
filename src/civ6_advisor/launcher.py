@@ -190,9 +190,8 @@ class Launcher(QWidget):
             self._set_row(1, "Tuner", "没找到游戏配置文件", "bad")
         if IS_WIN:
             sdk = gc.find_sdk()
-            self._set_row(2, "游戏 SDK", "已安装" if sdk else "没装：Steam 库 → 工具 → Civilization VI SDK（免费）", "ok" if sdk else "bad")
-            if not sdk:
-                blocked = blocked or "还差一步：在 Steam 库的「工具」里安装 Civilization VI SDK（免费）。"
+            self._set_row(2, "游戏 SDK", "已安装" if sdk else "没装，一般用不着", "ok" if sdk else "warn",
+                          "只有 Tuner 开了、进了对局还是连不上时才需要：Steam 库 → 工具 → Sid Meier's Civilization VI SDK（免费）")
         if path and not auto and (full or not tuner):
             blocked = blocked or "你关掉了自动设置：请在游戏里自己改成无边框窗口并开启 Tuner，否则军师用不了。"
         from civ6_advisor import gamedb

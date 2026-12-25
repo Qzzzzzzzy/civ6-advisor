@@ -4,7 +4,7 @@
 civ6-mcp 自带的大人物查询会为每个大人物遍历整张 ModifierArguments 表，很重；
 这里只读计算建议需要的几个数，几毫秒就能跑完。
 
-这些数据变化慢，军师每隔几回合才读一次（见 overlay.EXTRAS_EVERY）。
+这些数据变化慢，军师每隔几回合才读一次（见 game.SLOW_EVERY）。
 """
 
 from __future__ import annotations

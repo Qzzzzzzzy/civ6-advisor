@@ -31,6 +31,7 @@ class Finding:
     city_id: int | None = None
     plots: list[Plot] = field(default_factory=list)  # 涉及的格子，悬浮窗点击后在地图上标出
     tag: str = ""  # research / civic / eureka：悬浮窗放到科技市政板块，不进建议列表
+    still: Callable[[Situation], bool] | None = field(default=None, repr=False, compare=False)  # 同一回合里玩家处理掉了就不再成立
 
     def render(self) -> str:
         s = f"{self.priority.label}【{self.category}】{self.title}\n  {self.detail}"

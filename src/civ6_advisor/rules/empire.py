@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from civ6_advisor.game import Situation
 from civ6_advisor.civs import ResolvedProfile, profile_for
-from civ6_advisor.geo import Plot, describe_sit
+from civ6_advisor.geo import Plot, describe_sit, hex_distance
 from civ6_advisor.names import resource_cn
 from civ6_advisor.precise import is_builder
 from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
@@ -259,12 +259,32 @@ def builders_and_resources(sit: Situation):
                           f"能改：{names}。{later}", "出或者买一个建造者，" + first + "。" + bonus_note, plots=plots)
     elif blocked and builders:
         # 有建造者但所有资源都缺科技：说清楚缺什么，别让玩家以为能改
+        work, spots = _plain_work(sit, builders)
         yield Finding(
             Priority.MEDIUM, "单位", "建造者暂时没有资源可以改良",
             f"领土内的资源都还缺科技：{_blocked_text(sit, blocked)}。",
-            _next_improve_tech(sit, blocked) + "等科技期间建造者别闲着：在淡水/平原上种农场，或者砍树换产能加速生产。",
-            plots=[Plot(r.x, r.y, "improve", resource_cn(r.resource)) for r in blocked[:6]],
+            _next_improve_tech(sit, blocked) + "等科技期间建造者别闲着：" + (work or "在淡水/平原上种农场，或者砍树换产能加速生产。"),
+            plots=spots or [Plot(r.x, r.y, "improve", resource_cn(r.resource)) for r in blocked[:6]],
         )
+    elif builders:
+        work, spots = _plain_work(sit, builders)
+        if work:
+            yield Finding(Priority.LOW, "单位", "资源都改良完了，建造者可以改普通地块",
+                          "给城里人常去干活的格子修上农场或矿山，粮食和生产力都会多。", work, plots=spots)
+
+
+def _plain_work(sit: Situation, builders) -> tuple[str, list[Plot]]:
+    """没有资源可改时，用游戏自带顾问给建造者推荐的格子（选中建造者时地图上亮起来的那几个）。"""
+    from civ6_advisor.names import type_name
+
+    out, plots = [], []
+    for u in builders:
+        for x, y, imp in (sit.hints.improve.get(u.unit_id, []) if sit.hints else [])[:2]:
+            if any((p.x, p.y) == (x, y) for p in plots):
+                continue
+            out.append(f"{describe_sit(sit, x, y)}修{type_name(imp, sit)}")
+            plots.append(Plot(x, y, "improve", type_name(imp, sit)))
+    return ("、".join(out[:4]) + "（游戏自带顾问推荐的格子）。" if out else ""), plots[:4]
 
 
 def _next_improve_tech(sit: Situation, blocked) -> str:
@@ -313,9 +333,12 @@ def settlers(sit: Situation):
     if not settlers:
         return
     plots = [Plot(u.x, u.y, "unit", "开拓者") for u in settlers]
+    hinted = set(sit.hints.settle) if sit.hints else set()
     if sit.settle_spots:
         lines = []
-        spots = sorted(sit.settle_spots, key=lambda c: c.loyalty_pressure <= -8)  # 建了也守不住的往后排
+        # 建了也守不住的往后排；游戏自带顾问也看中的，分数接近时优先
+        top = max(c.score for c in sit.settle_spots)
+        spots = sorted(sit.settle_spots, key=lambda c: (c.loyalty_pressure <= -8, not ((c.x, c.y) in hinted and c.score >= top * 0.9), -c.score))
         for i, c in enumerate(spots[:3], 1):
             water = {"fresh": "淡水", "coast": "海岸", "none": "无水源"}.get(c.water_type, c.water_type)
             extra = []
@@ -325,6 +348,8 @@ def settlers(sit: Situation):
                 extra.append(f"{c.strategic_count}种战略资源")
             if c.loyalty_pressure <= -5:
                 extra.append(f"旁边别国人口多，忠诚压力约 {c.loyalty_pressure:.0f}，容易叛变")
+            if (c.x, c.y) in hinted:
+                extra.append("游戏自带顾问也推荐")
             lines.append(f"{i}号：{describe_sit(sit, c.x, c.y)}（{water}，粮{c.total_food} 锤{c.total_prod}"
                          + (("，" + "、".join(extra)) if extra else "") + "）")
             plots.append(Plot(c.x, c.y, "settle", f"{i}号城址"))
@@ -333,6 +358,10 @@ def settlers(sit: Situation):
             action = "1号城址就在开拓者脚下，可以原地落城。" + action
     else:
         action = "好城址：靠河或海岸、附近有奢侈品、离现有城市 4-6 格。"
+        if hinted:
+            near = sorted(hinted, key=lambda p: min(hex_distance(u.x, u.y, *p) for u in settlers))[:2]
+            action = "游戏自带顾问推荐：" + "；".join(describe_sit(sit, x, y) for x, y in near) + "。" + action
+            plots += [Plot(x, y, "settle", "推荐城址") for x, y in near]
     yield Finding(
         Priority.HIGH,
         "单位",

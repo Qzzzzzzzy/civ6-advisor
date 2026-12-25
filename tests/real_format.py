@@ -8,7 +8,11 @@ import re
 from civ_mcp import lua as lq
 
 from civ6_advisor.game import ReadOnlyGame
-from civ6_advisor.guard import BUSY, GUARD_LUA
+from civ6_advisor.guard import BUSY, CORE, GUARD_LUA
+from civ6_advisor.link import GameLink
+from civ6_advisor.skips import Skips
+
+GUARD_HEAD = GUARD_LUA.removesuffix("end\n")  # 后面可能还跟着忙碌标志的检查
 
 CITY = "{id}|{name}|{xy}|{pop}|10.0|{prod}|6.0|5.0|3.0|1.0|{housing}|{am}|{grow}|{item}|{left}|28|200/200|0/0|{targets}||{dist}|100.0|100.0|{loy}|{flip}|3.0|5.0|20||{gar}"
 
@@ -83,6 +87,8 @@ def lines() -> dict:
             "UNITS:", "UNIT|UNIT_BUILDER|60|5|240", "UNIT|UNIT_ARCHER|60|5|240", "UNIT|UNIT_SETTLER|110|9|440",
             "BUILDINGS:", "BUILDING|BUILDING_LIBRARY|90|8|360", "BUILDING|BUILDING_WALLS|80|7|320",
             "DISTRICTS:", "DISTRICT|DISTRICT_THEATER|60|5|-1", "PROJECTS:", "REPAIRS:"],
+        "hints": ["HTECH|TECH_WRITING|50", "HBUILD|65536|BUILDING_LIBRARY"],
+        "sync": ["SYNC|cities|65536:0,131073:7", "SYNC|tech|3:1"],
         "settle": ["NONE"],
         "district": ["DPLOT|21,15|0|0|0|0|2|2|Plains Hills"],
     }
@@ -123,18 +129,25 @@ def can_build(prod: float, districts=(), buildings=(), extra=(), units=(), more_
 
 # 查询文本里的特征 → 对应哪组数据（顺序有意义，特征更独特的在前）
 MARKS = [("UPROMO|", "precise"), ("DEDCH", "extras"), ("TERR|", "facts"), ("csTypeMap", "city_states"),
-         ("EXPLORE|", "overview"), ("CITYTILES|", "cities"), ("NO_THREATS", "threats"), ("LOCKED_TECH|", "tech"),
+         ("SYNC|", "sync"), ("HSETTLE|", "hints"),
+         ("MAXTURNS|", "overview"), ("CITYTILES|", "cities"), ("NO_THREATS", "threats"), ("LOCKED_TECH|", "tech"),
          ("CIVCITIES|", "diplomacy"), ("NOTIF|", "notifications"), ("RIVAL|", "rivals"), ("AVAIL|", "policies"),
          ("GOV_PROMO|", "governors"), ("UNIQ|", "identity"), ("BELIEF_CLASS_PANTHEON", "pantheon"),
          ('print("UNITS:")', "production"), ("SETTLE|", "settle"), ("DPLOT|", "district"),
-         ("local uid = u:GetID()", "units")]
+         ("GetUpgradeCost", "units")]
 
 
-class FakeConn:
+class FakeConn(GameLink):
+    """只替换最底下收发那一层，上面的回合检查、日志、编号都是真的。"""
+
     def __init__(self, data=None, broken=()):
+        super().__init__()
         self.data = data or lines()
         self.broken = set(broken)
         self.sent: list[tuple[str, str]] = []
+        self.my_turn = True
+        self.core_busy = 0  # 接下来几次查询游戏都说自己在忙
+        self.turn, self.seed = 60, "7"
 
     def _answer(self, code):
         key = next((k for m, k in MARKS if m in code), None)
@@ -142,30 +155,29 @@ class FakeConn:
         self.sent.append((key, code))
         if key in self.broken:
             raise TimeoutError(key)
-        data = self.data[key]
+        data = self.data.get(key, [])
         if isinstance(data, dict):  # 按城市分开的可造列表
             # 查询里固定会出现 65536（取低位用），所以首都放最后匹配
             data = next((v for cid, v in sorted(data.items(), reverse=True) if re.search(rf"\b{cid}\b", code)), [])
         return list(data)
 
-    my_turn = True
-
-    async def execute_read(self, code, *a, **kw):
-        if GUARD_LUA in code and not self.my_turn:
+    async def _exec(self, state, body, timeout, label):
+        if "TICK|" in body:
+            return [f"TICK|0|{self.turn}|{int(self.my_turn)}|{int(self.core_busy > 0)}|0|{self.seed}"]
+        assert body.startswith(GUARD_HEAD), "有查询没经过回合检查"
+        if not self.my_turn:
             return [BUSY]
-        if "TICK|" in code:
-            return [f"TICK|0|60|{int(self.my_turn)}"]
-        assert GUARD_LUA in code, "有查询没经过回合检查"
-        return self._answer(code)
+        if self.core_busy and CORE in body:
+            self.core_busy -= 1
+            return [CORE]
+        return self._answer(body)
 
-    execute_write = execute_read
+    async def disconnect(self):
+        pass
 
 
 def fake_game(data=None, broken=()) -> ReadOnlyGame:
-    g = ReadOnlyGame()
-    g._gs.conn = FakeConn(data, broken)
-    g._attach()
-    return g
+    return ReadOnlyGame(conn=FakeConn(data, broken), skips=Skips())
 
 
 __all__ = ["lq", "lines", "city", "can_build", "fake_game", "FakeConn"]

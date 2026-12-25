@@ -142,3 +142,25 @@ def test_lessons_never_crash_on_sparse_situation():
         if x is None:
             break
         c.mark(x.id)
+
+
+def test_reminders_stop_once_handled_in_the_same_turn():
+    """头衔放了几回合没用、使者没派：玩家这回合处理掉以后，不用等下回合就不再提。"""
+    import copy
+
+    from civ6_advisor.mock import mock_situation
+
+    t = coach.Tracker()
+    sit = mock_situation()
+    sit.envoys.tokens_available = 2
+    sit.overview.gold = 5000
+    for turn in range(60, 66):
+        sit.overview.turn = turn
+        said = t.observe(sit)
+    assert any("使者" in f.title for f in said) and any("金币已经囤" in f.title for f in said)
+    now = copy.deepcopy(sit)
+    now.envoys.tokens_available = 0
+    said = t.observe(now)
+    assert not any("使者" in f.title for f in said) and any("金币已经囤" in f.title for f in said)
+    now.overview.gold = 20
+    assert not any("金币已经囤" in f.title for f in t.observe(now))

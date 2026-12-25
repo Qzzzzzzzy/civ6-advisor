@@ -161,7 +161,7 @@ class Tracker:
             self.data = d = self._fresh()
         if d["last_turn"] == turn:
             sit.free_swap = bool(d["prev"].get("free_swap"))
-            return list(self._findings)
+            return [f for f in self._findings if f.still is None or f.still(sit)]  # 这回合里已经处理掉的不再提
 
         d["civ"] = civ
         d["civ_name"] = sit.civ.civ_name if sit.civ else sit.overview.civ_name
@@ -244,7 +244,8 @@ class Tracker:
             more = f"（共 {len(lazy)} 个）" if len(lazy) > 1 else ""
             out.append(Finding(Priority.MEDIUM, "单位", f"建造者在原地闲了 {n} 回合{more}",
                                f"它在 ({u.x},{u.y})，还剩 {u.build_charges} 次。闲着的建造者每回合都在浪费。",
-                               action, plots=plots, tag="coach"))
+                               action, plots=plots, tag="coach",
+                               still=lambda s, at=(u.x, u.y, u.build_charges): any((b.x, b.y, b.build_charges) == at for b in _builders(s))))
         return out
 
     def _hoards(self, sit: Situation) -> list[Finding]:
@@ -271,7 +272,8 @@ class Tracker:
             except Exception:  # noqa: BLE001
                 pass
             out.append(Finding(Priority.MEDIUM, "经济", f"金币已经囤了 {n} 回合（{o.gold:.0f}）",
-                               "金币放着不会变多，早花早见效。留一百多应急就够。", action, tag="coach"))
+                               "金币放着不会变多，早花早见效。留一百多应急就够。", action, tag="coach",
+                               still=lambda s: s.overview.gold >= threshold))
         # 总督头衔
         g = sit.governors
         n = self._streak("governor_idle", bool(g and g.points_available > 0))
@@ -279,14 +281,16 @@ class Tracker:
             self._add("governor_idle")
             out.append(Finding(Priority.HIGH, "城市", f"总督头衔已经放了 {n} 回合",
                                "头衔不用就是白白浪费，总督上任还要几回合才生效。",
-                               "打开总督界面任命或升级（具体选谁看上面的「总督」建议）。", tag="coach"))
+                               "打开总督界面任命或升级（具体选谁看上面的「总督」建议）。", tag="coach",
+                               still=lambda s: bool(s.governors and s.governors.points_available > 0)))
         # 使者
         e = sit.envoys
         n = self._streak("envoy_idle", bool(e and e.tokens_available > 0))
         if n >= ENVOY_IDLE:
             self._add("envoy_idle")
             out.append(Finding(Priority.MEDIUM, "外交", f"{e.tokens_available} 个使者放了 {n} 回合没派",
-                               "使者派出去才有奖励。", "打开城邦界面派出去（看上面的「使者」建议）。", tag="coach"))
+                               "使者派出去才有奖励。", "打开城邦界面派出去（看上面的「使者」建议）。", tag="coach",
+                               still=lambda s: bool(s.envoys and s.envoys.tokens_available > 0)))
         # 万神殿
         p = sit.pantheon
         cost = sit.pantheon_cost

@@ -1,7 +1,6 @@
 """空闲城市推荐建区域时，查最佳地块并写进建议、标在地图上。"""
 
 import asyncio
-import dataclasses
 
 from civ_mcp import lua as lq
 
@@ -28,7 +27,7 @@ def test_collect_district_spots_with_fake_game():
             return [lq.DistrictPlacement(26, 11, {"science": 1}, 1, "平原"),
                     lq.DistrictPlacement(27, 12, {"science": 3}, 3, "平原丘陵")]
 
-    asyncio.run(game._district_spots(FakeGame(), sit))
+    asyncio.run(game._district_spots(game._Grab(FakeGame(), sit)))
     assert calls == [(bj.city_id, "DISTRICT_CAMPUS")]
     d, spots = sit.district_spots[bj.city_id]
     assert d == "DISTRICT_CAMPUS" and spots[0].total_adjacency == 3  # 按相邻加成排序
@@ -53,5 +52,5 @@ def test_advisor_error_is_recorded_not_raised():
         async def get_district_advisor(self, *a):
             raise RuntimeError("no")
 
-    asyncio.run(game._district_spots(Bad(), sit))
-    assert any("district_advisor" in e for e in sit.errors) and not sit.district_spots
+    asyncio.run(game._district_spots(game._Grab(Bad(), sit)))
+    assert any("区域选址" in e for e in sit.errors) and not sit.district_spots

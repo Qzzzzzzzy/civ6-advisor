@@ -1,6 +1,5 @@
 """步骤日志：每次读取前后落盘；最后一步没完成能被识别；诊断报告包含日志。"""
 
-import asyncio
 import importlib
 
 import pytest
@@ -14,45 +13,40 @@ def sl(tmp_path, monkeypatch):
     return importlib.reload(m)
 
 
-class Conn:
-    async def execute_read(self, code, timeout=5.0):
-        return ["a", "b"]
-
-    async def execute_write(self, code, timeout=5.0):
-        raise RuntimeError("boom")
-
-
 def test_log_and_unfinished(sl):
-    c = Conn()
-    sl.instrument(c)
-    sl.instrument(c)  # 重复包装无副作用
-    with sl.step("读城市"):
-        assert asyncio.run(c.execute_read("print(1)")) == ["a", "b"]
-    with pytest.raises(RuntimeError):
-        asyncio.run(c.execute_write("UI.LookAtPlot(p)"))
+    with sl.step("城市"), sl.timed(sl.label_of("print(1)")) as rec:
+        rec.lines = 2
+    with pytest.raises(RuntimeError), sl.timed(sl.label_of("-- 注释\nUI.LookAtPlot(p)")):
+        raise RuntimeError("boom")
     text = sl.LOG_FILE.read_text(encoding="utf-8")
-    assert "→ 读城市（游戏层）" in text and "✓ 读城市" in text and "2行" in text
+    assert "→ 城市" in text and "✓ 城市" in text and "2行" in text
     assert "✗ Lua: UI.LookAtPlot(p) RuntimeError: boom" in text
     assert sl.last_unfinished() is None
-    sl._write("→ get_cities（游戏层）")  # 模拟崩溃：只有开始没有结束
-    assert sl.last_unfinished() == "get_cities（游戏层）"
-    p = sl.report({"AI 军师": "关"})
-    body = p.read_text(encoding="utf-8")
-    assert "最后一步没有完成：get_cities" in body and "AI 军师：关" in body
+    sl._write("→ 对手情报")  # 模拟崩溃：只有开始没有结束
+    assert sl.last_unfinished() == "对手情报"
+    body = sl.report({"AI 军师": "关"}).read_text(encoding="utf-8")
+    assert "最后一步没有完成：对手情报" in body and "AI 军师：关" in body
     sl.note("军师启动")
     assert sl.last_unfinished() is None
 
 
-def test_readonly_game_logs_method_names(sl, monkeypatch):
-    from civ6_advisor import game
+def test_report_says_how_long_each_read_takes(sl):
+    for cid in (65536, 131073):
+        with sl.step(f"可造列表({cid})"), sl.timed(sl.label_of("x")):
+            pass
+    body = sl.report({}).read_text(encoding="utf-8")
+    assert "可造列表：2 次，平均" in body and "65536)：" not in body  # 不同城市算同一项
 
-    g = game.ReadOnlyGame()
-    assert getattr(g._gs.conn, "_civ6_logged", False)  # 连接已被包装
 
-    async def fake(*a, **kw):
-        return "ok"
+def test_every_line_reaches_the_disk_at_once(sl):
+    sl.note("一")
+    assert "一" in sl.LOG_FILE.read_text(encoding="utf-8")  # 还没关文件就能读到：进程崩溃不会丢
 
-    monkeypatch.setattr(g._gs, "get_diplomacy", fake)
-    assert asyncio.run(g.get_diplomacy()) == "ok"
-    with pytest.raises(AttributeError):
-        g.end_turn  # noqa: B018  白名单外的方法
+
+def test_log_does_not_grow_forever(sl, monkeypatch):
+    monkeypatch.setattr(sl, "MAX_BYTES", 4000)
+    monkeypatch.setattr(sl, "KEEP_LINES", 20)
+    for i in range(400):
+        sl.note(f"第 {i} 行")
+    lines = sl.LOG_FILE.read_text(encoding="utf-8").splitlines()
+    assert len(lines) < 200 and lines[-1].endswith("第 399 行")

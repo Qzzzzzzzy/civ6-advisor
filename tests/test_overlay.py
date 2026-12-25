@@ -206,55 +206,185 @@ def test_launcher_builds(app, tmp_path, monkeypatch):
     w.timer.stop()
 
 
-def test_worker_waits_for_the_players_turn(app, monkeypatch):
-    """不是玩家回合时不读；轮到玩家、稳定几秒后读一次；读到一半结束回合就作废重来。"""
-    from civ6_advisor.guard import TurnBusy
+@pytest.fixture
+def worker(app, monkeypatch, tmp_path):
+    """后台线程的主角，时间由测试控制。tick(秒) 推进时间并轮询一次。"""
+    from real_format import fake_game
 
     now = [1000.0]
     monkeypatch.setattr(ov.time, "time", lambda: now[0])
     monkeypatch.setattr(ov.coach.Tracker, "default", classmethod(lambda cls: ov.coach.Tracker()))
+    monkeypatch.setenv("CIV6_ADVISOR_HOME", str(tmp_path))
     w = ov.GameWorker()
-    w._loop = ov.asyncio.new_event_loop()
-    state = {"tick": (68, True), "reads": 0, "busy": False}
+    w._io = ov.LoopThread()
+    w._game = fake_game()
+    w.conn = w._game.conn
+    w.conn.data["extras"].append("DEDON|COMMEMORATION_INFRASTRUCTURE")
+    w.said, w.got, w.told, w.offs = [], [], [], []
+    w.status.connect(w.said.append)
+    w.notice.connect(w.told.append)
+    w.updated.connect(lambda s, f: w.got.append((s, f)))
+    w.skips_changed.connect(w.offs.append)
 
-    class Game:
-        async def tick(self):
-            return state["tick"]
+    def tick(sec=3.0, times=1):
+        for _ in range(times):
+            now[0] += sec
+            w._tick()
 
-    async def collect(game, extras=True, lite=False):
-        state["reads"] += 1
-        if state["busy"]:
-            raise TurnBusy
-        sit = mock_situation()
-        sit.overview.turn = state["tick"][0]
-        return sit
+    w.go = tick
+    yield w
+    w._io.close()
 
-    monkeypatch.setattr(ov, "collect_situation", collect)
-    w._game = Game()
-    said, got = [], []
-    w.status.connect(said.append)
-    w.updated.connect(lambda s, f: got.append(s.overview.turn))
 
-    def tick(sec=3.0):
-        now[0] += sec
-        w._tick()
+def set_turn(w, n):
+    w.conn.turn = n
+    first = w.conn.data["overview"][0].split("|")
+    w.conn.data["overview"][0] = "|".join([str(n), *first[1:]])
 
-    state["tick"] = None
-    tick()
-    assert "等待进入对局" in said[-1]
-    state["tick"] = (68, True)
-    for _ in range(6):
-        tick()
-    assert got == [68]
-    state["tick"] = (69, False)
-    for _ in range(3):
-        tick()
-    assert state["reads"] == 1 and "其他文明" in said[-1]
-    state["tick"], state["busy"] = (69, True), True
-    tick(), tick()
-    assert "回合结束了" in said[-1] and w._game is not None  # 连接还在
-    state["busy"] = False
-    for _ in range(3):
-        tick()
-    assert got == [68, 69]
-    w._loop.close()
+
+def reads(w):
+    return [k for k, _ in w.conn.sent]
+
+
+def test_worker_waits_for_the_players_turn(worker):
+    """不是玩家回合时不读；轮到玩家、稳定一会儿后读一次；读到一半结束回合就作废重来。"""
+    w = worker
+    real, w.conn.turn = w.conn.turn, -1
+    w.go()
+    assert "等待进入对局" in w.said[-1]
+    w.conn.turn = real
+    w.go(times=6)
+    assert [s.overview.turn for s, _ in w.got] == [60]
+    w.conn.my_turn = False
+    set_turn(w, 61)
+    n = len(w.conn.sent)
+    w.go(times=3)
+    assert len(w.conn.sent) == n and "其他文明" in w.said[-1]
+    w.conn.my_turn = True
+    answer = w.conn._answer
+
+    def ends_turn(code):
+        out = answer(code)
+        w.conn.my_turn = len(w.conn.sent) < n + 4
+        return out
+
+    w.conn._answer = ends_turn
+    w.go(times=2)
+    assert "回合结束了" in w.said[-1] and len(w.got) == 1
+    w.conn._answer, w.conn.my_turn = answer, True
+    w.go(times=3)
+    assert [s.overview.turn for s, _ in w.got] == [60, 61]
+
+
+def test_another_save_on_the_same_turn_is_read_again(worker):
+    w = worker
+    w.go(times=6)
+    assert len(w.got) == 1
+    w.conn.seed = "别的一局"  # 直接读了另一个存档，回合数碰巧一样
+    w.go(times=4)
+    assert len(w.got) == 2
+    real, w.conn.turn = w.conn.turn, -1  # 回主菜单再进来
+    w.go()
+    w.conn.turn = real
+    w.go(times=6)
+    assert len(w.got) == 3
+
+
+def test_worker_waits_until_the_game_is_idle(worker):
+    w = worker
+    w.go(times=6)
+    set_turn(w, 61)
+    w.conn.core_busy = 99  # 刚开始回合，游戏还在忙
+    w.go(1.0, times=5)
+    assert len(w.got) == 1
+    w.conn.core_busy = 0
+    w.go(1.0, times=3)
+    assert len(w.got) == 2
+    set_turn(w, 62)
+    w.conn.core_busy = 10**6  # 一直说自己在忙：最多等十几秒，不能永远不读
+    w.go(1.0, times=11)
+    assert len(w.got) == 2
+
+
+def test_advice_disappears_when_the_player_deals_with_it(worker):
+    """玩家给空闲城市选好了生产：不用等下回合，也不用点「处理好了」。"""
+    w = worker
+    w.go(times=6)
+    assert [f for f in w.got[-1][1] if f.tag == "production"]  # 长沙空着
+    n = len(w.conn.sent)
+    w.go(times=3)
+    assert set(reads(w)[n:]) == {"sync"}  # 没动手就只看指纹
+    w.conn.data["cities"][0] = w.conn.data["cities"][0].replace("|nothing|0|", "|BUILDING_LIBRARY|8|")
+    w.conn.data["sync"][0] = "SYNC|cities|65536:9,131073:7"
+    n = len(w.conn.sent)
+    w.go(times=4)
+    assert len(w.got) == 2
+    done = set(reads(w)[n:])
+    assert {"cities", "overview"} <= done and not done & {"diplomacy", "facts", "rivals", "extras", "policies"}
+    sit, findings = w.got[-1]
+    assert sit.cities[0].currently_building == "BUILDING_LIBRARY" and sit.cities[0].amenities == -3  # 校正只做一次
+    assert not [f for f in findings if f.tag == "production"]
+
+
+def test_worker_waits_for_the_player_to_stop_clicking(worker):
+    w = worker
+    w.go(times=6)
+    for i in range(5):  # 每次看都不一样：还在操作
+        w.conn.data["sync"][1] = f"SYNC|tech|{i}:1"
+        w.go(1.0)
+    assert len(w.got) == 1
+    w.go(times=3)
+    assert len(w.got) == 2
+
+
+def test_a_read_that_keeps_failing_is_not_retried_forever(worker):
+    w = worker
+    w.conn.broken = {"overview"}
+    w.go(times=12)
+    assert reads(w).count("overview") == ov.MAX_FAILS and "下回合再试" in w.said[-1]
+    w.conn.broken = set()
+    w.refresh()  # 玩家点「刷新」可以马上再来
+    assert len(w.got) == 1
+
+
+def test_read_that_drops_the_game_is_skipped_from_then_on(worker):
+    from civ6_advisor.link import ConnectionLost
+
+    w = worker
+    answer = w.conn._answer
+
+    def drops(code):
+        out = answer(code)
+        if w.conn.sent[-1][0] == "diplomacy":
+            w.conn.lost_reads.append("外交")
+            raise ConnectionLost("外交")
+        return out
+
+    w.conn._answer = drops
+    w.go(times=5)
+    assert "未连接" in w.said[-1] and w.offs[-1] == ["外交"] and "外交" in w.told[-1]
+    n = len(w.conn.sent)
+    w.go(times=6)  # 重新连上以后照常读，只少这一项
+    assert "diplomacy" not in reads(w)[n:] and w.got[-1][0].skipped == ["外交"]
+    w.conn._answer = answer
+    w.restore_skips()
+    assert w.offs[-1] == [] and w.got[-1][0].skipped == []
+
+
+def test_quitting_does_not_wait_for_the_whole_read(worker):
+    import threading
+
+    w = worker
+    slow = ov.collect_situation
+
+    async def forever(*a, **kw):
+        await __import__("asyncio").sleep(60)
+
+    ov.collect_situation = forever
+    try:
+        t = threading.Timer(0.3, w.abort)
+        t.start()
+        w.go(times=5)  # 卡在读取里，被 abort 打断
+        assert w._stopping and w.got == []
+    finally:
+        ov.collect_situation = slow

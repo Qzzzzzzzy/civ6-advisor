@@ -29,7 +29,7 @@ def empire_status(sit):
 
     return f(sit)
 
-from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
+from civ6_advisor.rules.base import Finding, Priority, rule
 
 BARB = 63
 
@@ -184,7 +184,7 @@ def _policy_score(sit: Situation, ptype: str) -> tuple[float, str]:
         return 10, "给每个城邦派的第一个使者额外 +1"
     if p == "MERCHANT_CONFEDERATION":
         suz = sum(1 for cs in (sit.envoys.city_states if sit.envoys else []) if cs.envoys_sent >= 3)
-        return (6 + 4 * suz if suz else 2), f"每个城邦使者 +1 金币"
+        return (6 + 4 * suz if suz else 2), "每个城邦使者 +1 金币"
     if p == "REVELATION":
         prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
         want = prof and prof.religion in ("必需", "保底") and not sit.overview.our_religion
@@ -606,8 +606,15 @@ def _buy_value(sit: Situation, city, item: str, st: dict) -> tuple[float, str]:
         return 22, f"文化只有 {sit.overview.culture_yield:.0f}/回合，纪念碑加快市政"
     if u == "BUILDING_GRANARY" and city.housing and city.population >= city.housing - 1:
         return 20, "住房满了"
-    if u == "UNIT_TRADER" and not any("TRADER" in x.unit_type.upper() for x in sit.units) and sit.overview.turn > 25:
-        return 20, "还没有商人：商路给粮锤或金币，越早越值"
+    if u == "UNIT_TRADER" and st["trader_slots"] > 0 and sit.overview.turn > 25:
+        return 20, f"商路还空着 {st['trader_slots']} 条：每条都持续给粮、生产力或金币"
+    # 生产力低的城：区域里的建筑用金币买，比等十几回合划算
+    if u.startswith("BUILDING_") and city.production < 18 and sit.overview.turn > 50:
+        from civ6_advisor.buildings import building_score
+
+        sc, why = building_score(u, 1, _focus(sit), amenity_bad=_amenity_trouble(sit))
+        if sc >= 20:
+            return 14 + (sc - 20) * 0.6, f"这座城生产力只有 {city.production:.0f}，自己造太慢；{why}"
     return 0, ""
 
 

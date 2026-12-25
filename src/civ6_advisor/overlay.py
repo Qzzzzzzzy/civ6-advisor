@@ -56,8 +56,9 @@ from civ6_advisor.production import city_overview, empire_status
 from civ6_advisor.playstyles import playstyle_for, progress
 from civ6_advisor.research import tracks
 from civ6_advisor.rules import Finding, Priority, analyze, game_phase
+from civ6_advisor.victory import rivals_close, routes
 from civ6_advisor.widgets import (
-    AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, TrackStrip, CATEGORY_CHAR, button, clear_layout,
+    AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, ProgressRow, TrackStrip, CATEGORY_CHAR, button, clear_layout,
     hrule, label, make_icon, rounded,
 )
 
@@ -1012,6 +1013,7 @@ class Overlay(QWidget, DragMixin):
                 lay.addWidget(label(prof.leader.tip, "dim"))
         else:
             lay.addWidget(label("攻略库还没收录这个文明，可以打开 AI 军师，让它按能力原文分析。", "dim"))
+        self._render_victory()
         self._render_playstyle()
         if c.abilities:
             lay.addSpacing(8)
@@ -1022,6 +1024,19 @@ class Overlay(QWidget, DragMixin):
                 lay.addWidget(label(a.desc, "dim"))
                 lay.addSpacing(3)
         lay.addStretch()
+
+    def _render_victory(self):
+        rs, lay = routes(self.sit), self.civ_layout
+        if not rs:
+            return
+        lay.addSpacing(8)
+        lay.addWidget(label("胜利进度", "section"))
+        for i, r in enumerate(rs):
+            lay.addWidget(ProgressRow(r.kind, r.pct, r.state, best=i == 0 and r.pct >= 5))
+        if rs[0].pct >= 5:
+            lay.addWidget(label(f"{rs[0].kind}这条路最近：{rs[0].next}。", "dim"))
+        for name, kind, pct, _ in rivals_close(self.sit)[:3]:
+            lay.addWidget(label(f"小心：{name}的{kind}胜利到 {pct:.0f}% 了", "warn"))
 
     def _render_playstyle(self):
         sit, lay = self.sit, self.civ_layout

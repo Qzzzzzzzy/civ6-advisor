@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from civ6_advisor.game import Situation
 from civ6_advisor.civs import ResolvedProfile, profile_for
-from civ6_advisor.geo import Plot, describe, describe_sit
+from civ6_advisor.geo import Plot, describe_sit
 from civ6_advisor.names import resource_cn
 from civ6_advisor.precise import is_builder
 from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
@@ -269,7 +269,6 @@ def builders_and_resources(sit: Situation):
 
 def _next_improve_tech(sit: Situation, blocked) -> str:
     """和科技板块对上：说明推荐顺序里第一个能解锁改良的科技，以及它排在第几。"""
-    from civ6_advisor.names import type_name
     from civ6_advisor.research import tracks
 
     tech, _ = tracks(sit)
@@ -307,24 +306,30 @@ def _builders_legacy(sit: Situation, builders, builders_queued):
 
 @rule
 def settlers(sit: Situation):
-    settlers = [u for u in sit.units if "SETTLER" in u.unit_type.upper()]
+    from civ6_advisor.rules.combat import endangered
+
+    fleeing = {u.unit_id for u, *_ in endangered(sit)}  # 先保命，选址下回合再说
+    settlers = [u for u in sit.units if "SETTLER" in u.unit_type.upper() and u.unit_id not in fleeing]
     if not settlers:
         return
     plots = [Plot(u.x, u.y, "unit", "开拓者") for u in settlers]
     if sit.settle_spots:
         lines = []
-        for i, c in enumerate(sit.settle_spots[:3], 1):
+        spots = sorted(sit.settle_spots, key=lambda c: c.loyalty_pressure <= -8)  # 建了也守不住的往后排
+        for i, c in enumerate(spots[:3], 1):
             water = {"fresh": "淡水", "coast": "海岸", "none": "无水源"}.get(c.water_type, c.water_type)
             extra = []
             if c.luxury_count:
                 extra.append(f"{c.luxury_count}种奢侈品")
             if c.strategic_count:
                 extra.append(f"{c.strategic_count}种战略资源")
+            if c.loyalty_pressure <= -5:
+                extra.append(f"旁边别国人口多，忠诚压力约 {c.loyalty_pressure:.0f}，容易叛变")
             lines.append(f"{i}号：{describe_sit(sit, c.x, c.y)}（{water}，粮{c.total_food} 锤{c.total_prod}"
                          + (("，" + "、".join(extra)) if extra else "") + "）")
             plots.append(Plot(c.x, c.y, "settle", f"{i}号城址"))
         action = "推荐城址 " + "；".join(lines) + "。点这条建议会在地图上插标记。"
-        if any(c.x == u.x and c.y == u.y for c in sit.settle_spots[:1] for u in settlers):
+        if any(c.x == u.x and c.y == u.y for c in spots[:1] for u in settlers):
             action = "1号城址就在开拓者脚下，可以原地落城。" + action
     else:
         action = "好城址：靠河或海岸、附近有奢侈品、离现有城市 4-6 格。"
@@ -389,6 +394,10 @@ def _already_covered(sit: Situation) -> tuple[str, ...]:
         out.append("COMMEMORATION")
     if x is not None and any(g.can_recruit for g in x.great_people):
         out.append("CLAIM_GREAT_PERSON")
+    from civ6_advisor.rules.government import pending
+
+    if pending(sit):
+        out.append("CONSIDER_GOVERNMENT_CHANGE")
     if any("GREAT_PROPHET" in u.unit_type.upper() for u in sit.units):
         out.append("CHOOSE_RELIGION")
     return tuple(out)

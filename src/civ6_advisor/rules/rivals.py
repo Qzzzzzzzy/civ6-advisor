@@ -71,7 +71,7 @@ def yield_ranking(sit: Situation):
 def runaway_rival(sit: Situation):
     """有对手在某条胜利线上大幅领先时提醒。"""
     for r in sit.rivals:
-        if r.sci_vp and r.sci_vp >= 30:
+        if r.sci_vp and r.sci_vp >= 30 and not (sit.extras and sit.extras.victory):  # 读到了排名数据就由 victory.py 提醒
             yield Finding(
                 Priority.HIGH,
                 "外交",

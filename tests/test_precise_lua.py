@@ -71,3 +71,31 @@ def test_base_game_without_governors():
 @pytest.mark.parametrize("lua", [PRECISE_LUA, EXTRAS_LUA, FACTS_LUA])
 def test_read_only(lua):
     assert not re.search(r"Request(Command|Operation|PlayerOperation|Action)|RemoveAt|:Set[A-Z]|:Change[A-Z]|SendWorking", lua)
+
+
+def test_victory_part_of_extras_runs():
+    from civ6_advisor.extras import parse_extras
+
+    lua = rt.LuaRuntime()
+    lua.execute(STUBS.replace("local c = ", "c = ") + r"""
+Locale = {Lookup = function(s) return s end}
+PlayerConfigurations = {}
+for i, n in ipairs({"中国", "蒙古", "没见过的"}) do PlayerConfigurations[i - 1] = {GetCivilizationShortDescription = function() return n end} end
+Game.IsVictoryEnabled = function(v) return v ~= "VICTORY_DIPLOMATIC" end
+local function major(id, sci, to, stay, rel, maj)
+  return {GetID = function() return id end,
+    GetStats = function() return {GetScienceVictoryPoints = function() return sci end, GetScienceVictoryPointsTotalNeeded = function() return 50 end} end,
+    GetCulture = function() return {GetTouristsTo = function() return to end, GetStaycationers = function() return stay end} end,
+    GetReligion = function() return {GetReligionTypeCreated = function() return rel end, GetReligionInMajorityOfCities = function() return maj end} end}
+end
+PlayerManager = {GetAliveMajors = function() return {major(0, 1, 30, 60, 4, 4), major(1, 2, 55, 40, -1, 4), major(2, 0, 3, 70, -1, -1)} end}
+Players[0].GetDiplomacy = function() return {HasMet = function(_, i) return i == 1 end} end
+Players[0].GetReligion = function() return {GetReligionTypeCreated = function() return 4 end} end
+c.IsOriginalCapital = function() return true end
+""")
+    lua.execute(EXTRAS_LUA)
+    x = parse_extras(list(lua.eval("_out").values()))
+    assert x.victory_on == ["VICTORY_TECHNOLOGY", "VICTORY_CULTURE", "VICTORY_CONQUEST", "VICTORY_RELIGIOUS"]
+    assert [r.name for r in x.victory] == ["中国", "蒙古", ""]  # 没遇见的不写名字
+    assert (x.me, x.capitals, x.majors, x.converted) == (0, 1, 3, 2)
+    assert x.victory[0].visitors == 30 and x.victory[2].stay == 70 and x.victory[1].diplomatic == 0

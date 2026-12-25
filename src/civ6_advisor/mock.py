@@ -44,9 +44,12 @@ def mock_situation() -> Situation:
         lq.UnitInfo(unit_id=1, unit_index=1, name="弓箭手", unit_type="UNIT_ARCHER", x=20, y=14,
                     moves_remaining=2, max_moves=2, health=100, max_health=100, combat_strength=15,
                     ranged_strength=25),
+        lq.UnitInfo(unit_id=5, unit_index=5, name="投石兵", unit_type="UNIT_SLINGER", x=16, y=18,
+                    moves_remaining=2, max_moves=2, health=100, max_health=100, combat_strength=5,
+                    ranged_strength=15, targets=["UNIT_BARBARIAN_HORSE_ARCHER@15,20(40hp)"]),
         lq.UnitInfo(unit_id=2, unit_index=2, name="剑士", unit_type="UNIT_SWORDSMAN", x=16, y=19,
                     moves_remaining=2, max_moves=2, health=30, max_health=100, combat_strength=36,
-                    needs_promotion=True),
+                    needs_promotion=True, targets=["UNIT_BARBARIAN_HORSE_ARCHER@15,20(40hp)"]),
         lq.UnitInfo(unit_id=3, unit_index=3, name="勇士", unit_type="UNIT_WARRIOR", x=22, y=13,
                     moves_remaining=2, max_moves=2, health=100, max_health=100, combat_strength=20,
                     can_upgrade=True, upgrade_target="剑士", upgrade_cost=110),
@@ -54,7 +57,7 @@ def mock_situation() -> Situation:
                     moves_remaining=2, max_moves=2, health=100, max_health=100),
     ]
     threats = [
-        lq.ThreatInfo(unit_type="UNIT_BARBARIAN_HORSE_ARCHER", x=15, y=20, hp=100, max_hp=100,
+        lq.ThreatInfo(unit_type="UNIT_BARBARIAN_HORSE_ARCHER", x=15, y=20, hp=40, max_hp=100,
                       combat_strength=25, ranged_strength=25, distance=1),
         lq.ThreatInfo(unit_type="UNIT_SPEARMAN", x=14, y=19, hp=100, max_hp=100,
                       combat_strength=25, ranged_strength=0, distance=2),
@@ -182,4 +185,7 @@ def _mock_extras():
         "DIST|DISTRICT_HOLY_SITE|1|1|1|40",
         "DIST|DISTRICT_COMMERCIAL_HUB|1|0|0|40",
         "DIST|DISTRICT_THEATER|0|0|0|40",
+        "VON|VICTORY_TECHNOLOGY,VICTORY_CULTURE,VICTORY_CONQUEST,VICTORY_RELIGIOUS,VICTORY_DIPLOMATIC",
+        "VIC|0|中国|0|50|2|3|14|-1|-1", "VIC|1|蒙古|0|50|0|1|9|-1|2", "VIC|2|希腊|0|50|1|5|17|2|2", "VIC|3||0|50|0|0|11|3|3",
+        "VME|0|1|4|0",
     ], turn=68)

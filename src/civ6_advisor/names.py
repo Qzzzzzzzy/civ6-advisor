@@ -54,6 +54,33 @@ BUILDINGS = {
     "ZOO": "动物园", "BARRACKS": "兵营", "STABLE": "马厩", "ARMORY": "军械库", "LIGHTHOUSE": "灯塔",
     "SHIPYARD": "造船厂", "WORKSHOP": "工作坊", "FACTORY": "工厂", "POWER_PLANT": "发电厂", "SEWER": "下水道",
     "BROADCAST_CENTER": "广播中心", "AIRPORT": "机场", "HANGAR": "机库",
+    "SEAPORT": "海港", "MILITARY_ACADEMY": "军事学院", "STADIUM": "体育场", "FERRIS_WHEEL": "摩天轮",
+    "AQUARIUM": "水族馆", "AQUATICS_CENTER": "水上运动中心", "COAL_POWER_PLANT": "燃煤发电厂",
+    "FOSSIL_FUEL_POWER_PLANT": "燃油发电厂", "GOV_WIDE": "祖先祠堂", "GOV_TALL": "谒见厅", "GOV_CONQUEST": "军阀王座",
+    "GOV_FAITH": "大师礼拜堂", "GOV_CITYSTATES": "外交部", "GOV_SPIES": "情报局", "GOV_SCIENCE": "皇家学会",
+    "GOV_CULTURE": "国家历史博物馆", "GOV_MILITARY": "战争部", "CONSULATE": "领事馆", "CHANCERY": "大使馆",
+    "FOOD_MARKET": "食品市场", "SHOPPING_MALL": "购物中心", "FLOOD_BARRIER": "防洪堤",
+    # 特色建筑
+    "MADRASA": "伊斯兰学校", "NAVIGATION_SCHOOL": "航海学校", "STAVE_CHURCH": "木板教堂", "PRASAT": "塔寺",
+    "ELECTRONICS_FACTORY": "电子厂", "FILM_STUDIO": "电影制片厂", "BASILIKOI_PAIDES": "皇家侍从学校", "ORDU": "斡耳朵",
+    "SUKIENNICE": "纺织会馆", "GRAND_BAZAAR": "大巴扎", "TLACHTLI": "球场", "THERMAL_BATH": "温泉浴场",
+    "PALGUM": "水渠磨坊", "MARAE": "毛利会堂",
+    # 奇观
+    "STONEHENGE": "巨石阵", "PYRAMIDS": "金字塔", "HANGING_GARDENS": "空中花园", "ORACLE": "神谕所",
+    "TEMPLE_ARTEMIS": "阿尔忒弥斯神庙", "GREAT_BATH": "大浴场", "ETEMENANKI": "巴别塔神庙", "COLOSSUS": "巨像",
+    "GREAT_LIGHTHOUSE": "大灯塔", "PETRA": "佩特拉古城", "TERRACOTTA_ARMY": "兵马俑", "COLOSSEUM": "罗马斗兽场",
+    "GREAT_LIBRARY": "大图书馆", "MAHABODHI_TEMPLE": "摩诃菩提寺", "APADANA": "阿帕达纳宫", "JEBEL_BARKAL": "博尔戈尔山",
+    "MAUSOLEUM_AT_HALICARNASSUS": "摩索拉斯陵墓", "STATUE_OF_ZEUS": "宙斯像", "MACHU_PICCHU": "马丘比丘",
+    "HAGIA_SOPHIA": "圣索菲亚大教堂", "CHICHEN_ITZA": "奇琴伊察", "ANGKOR_WAT": "吴哥窟", "ALHAMBRA": "阿尔罕布拉宫",
+    "MONT_ST_MICHEL": "圣米歇尔山", "KILWA_KISIWANI": "基尔瓦基斯瓦尼", "UNIVERSITY_SANKORE": "桑科雷大学",
+    "GREAT_ZIMBABWE": "大津巴布韦", "FORBIDDEN_CITY": "紫禁城", "POTALA_PALACE": "布达拉宫", "TAJ_MAHAL": "泰姬陵",
+    "VENETIAN_ARSENAL": "威尼斯军械库", "CASA_DE_CONTRATACION": "交易之家", "HUEY_TEOCALLI": "大神庙",
+    "ST_BASILS_CATHEDRAL": "圣瓦西里主教座堂", "MEENAKSHI_TEMPLE": "米纳克希神庙", "TORRE_DE_BELEM": "贝伦塔",
+    "BIG_BEN": "大本钟", "HERMITAGE": "冬宫", "RUHR_VALLEY": "鲁尔山谷", "OXFORD_UNIVERSITY": "牛津大学",
+    "BOLSHOI_THEATRE": "莫斯科大剧院", "ORSZAGHAZ": "匈牙利国会大厦", "PANAMA_CANAL": "巴拿马运河",
+    "STATUE_LIBERTY": "自由女神像", "EIFFEL_TOWER": "埃菲尔铁塔", "BROADWAY": "百老汇", "CRISTO_REDENTOR": "基督像",
+    "ESTADIO_DO_MARACANA": "马拉卡纳体育场", "GOLDEN_GATE_BRIDGE": "金门大桥", "SYDNEY_OPERA_HOUSE": "悉尼歌剧院",
+    "AMUNDSEN_SCOTT_RESEARCH_STATION": "阿蒙森-斯科特科考站", "BIOSPHERE": "生物圈",
 }
 
 DISTRICTS = {
@@ -80,7 +107,9 @@ def production_cn(item: str | None) -> str:
         k = item.removeprefix("DISTRICT_")
         return DISTRICTS.get(k, k.replace("_", " ").title())
     if item.startswith("PROJECT_"):
-        return "城市项目"
+        from civ6_advisor.buildings import PROJECT
+
+        return PROJECT[item][2] if item in PROJECT else "城市项目"
     return item  # 已经是中文或其他格式
 
 

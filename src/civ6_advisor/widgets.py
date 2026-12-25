@@ -331,6 +331,28 @@ class TrackStrip(QWidget):
         self.setToolTip("\n".join(tip))
 
 
+class ProgressRow(QWidget):
+    """名字 + 进度条 + 一句说明（胜利进度用）。"""
+
+    def __init__(self, name: str, pct: float, text: str, best: bool = False):
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 1, 0, 1)
+        lay.setSpacing(8)
+        n = label(name, "strong" if best else "dim", wrap=False)
+        n.setFixedWidth(round(30 * theme.scale))
+        lay.addWidget(n)
+        bar = QProgressBar()
+        bar.setTextVisible(False)
+        bar.setRange(0, 100)
+        bar.setValue(round(pct))
+        bar.setFixedWidth(round(90 * theme.scale))
+        if best:
+            bar.setObjectName("best")
+        lay.addWidget(bar)
+        lay.addWidget(ElideLabel(text, "dim"), 1)
+
+
 # ------------------------------------------------------------------ 城市
 
 

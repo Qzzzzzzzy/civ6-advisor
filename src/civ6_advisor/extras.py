@@ -172,6 +172,39 @@ pcall(function()
     end
   end
 end)
+-- 胜利进度：游戏自带的「世界排名」界面用的就是这些数
+pcall(function()
+  local on = {}
+  for _, v in ipairs({"VICTORY_TECHNOLOGY", "VICTORY_CULTURE", "VICTORY_CONQUEST", "VICTORY_RELIGIOUS", "VICTORY_DIPLOMATIC"}) do
+    local ok, r = pcall(function() return Game.IsVictoryEnabled(v) end)
+    if ok and r then table.insert(on, v) end
+  end
+  print("VON|" .. table.concat(on, ","))
+  local diplo = p:GetDiplomacy()
+  local mine = p:GetReligion():GetReligionTypeCreated()
+  local majors, follow = 0, 0
+  for _, q in ipairs(PlayerManager.GetAliveMajors()) do
+    local id = q:GetID()
+    majors = majors + 1
+    local sci, need, dip, to, stay, rel, maj = 0, 0, 0, 0, 0, -1, -1
+    pcall(function() sci = q:GetStats():GetScienceVictoryPoints() end)
+    pcall(function() need = q:GetStats():GetScienceVictoryPointsTotalNeeded() end)
+    pcall(function() dip = q:GetStats():GetDiplomaticVictoryPoints() end)
+    pcall(function() to = q:GetCulture():GetTouristsTo() end)
+    pcall(function() stay = q:GetCulture():GetStaycationers() end)
+    pcall(function() rel = q:GetReligion():GetReligionTypeCreated() end)
+    pcall(function() maj = q:GetReligion():GetReligionInMajorityOfCities() end)
+    if mine >= 0 and maj == mine then follow = follow + 1 end
+    local met = id == me or diplo:HasMet(id)
+    local nm = met and clean(Locale.Lookup(PlayerConfigurations[id]:GetCivilizationShortDescription())) or ""
+    print("VIC|" .. id .. "|" .. nm .. "|" .. sci .. "|" .. need .. "|" .. dip .. "|" .. to .. "|" .. stay .. "|" .. rel .. "|" .. maj)
+  end
+  local caps = 0
+  for _, c in p:GetCities():Members() do
+    pcall(function() if c:IsOriginalCapital() then caps = caps + 1 end end)
+  end
+  print("VME|" .. me .. "|" .. caps .. "|" .. majors .. "|" .. follow)
+end)
 print("""
     + f'"{SENTINEL}"'
     + ")\n"
@@ -234,6 +267,19 @@ class DistrictCount:
 
 
 @dataclass
+class VictoryRow:
+    id: int
+    name: str
+    science: int  # 科技胜利点
+    science_need: int
+    diplomatic: int  # 外交胜利点
+    visitors: int  # 来访游客
+    stay: int  # 国内游客
+    religion: int  # 创立的宗教，-1 没有
+    majority: int  # 多数城市信的宗教，-1 没有
+
+
+@dataclass
 class Extras:
     trade_capacity: int | None = None
     trade_active: int | None = None  # -1 = 读不到
@@ -248,6 +294,12 @@ class Extras:
     ded_active: list[str] = field(default_factory=list)
     ded_choices: list[Dedication] = field(default_factory=list)
     districts: list[DistrictCount] = field(default_factory=list)
+    victory: list[VictoryRow] = field(default_factory=list)  # 每个主要文明一行，没遇见的名字为空
+    victory_on: list[str] = field(default_factory=list)  # 开启了哪些胜利方式
+    me: int = -1
+    capitals: int = 0  # 我手里有几座原首都（含自己的）
+    majors: int = 0
+    converted: int = 0  # 有几个文明（含自己）多数城市信我的宗教
     turn: int = 0  # 读取时的回合
 
     @property
@@ -304,6 +356,12 @@ def parse_extras(lines: list[str], turn: int = 0) -> Extras:
                 x.ded_active.append(p[1])
             elif tag == "DEDCH" and len(p) >= 5:
                 x.ded_choices.append(Dedication(p[1], p[2], p[3], p[4]))
+            elif tag == "VON" and len(p) >= 2:
+                x.victory_on = [v for v in p[1].split(",") if v]
+            elif tag == "VIC" and len(p) >= 10:
+                x.victory.append(VictoryRow(_int(p[1]), p[2], *(_int(v) for v in p[3:10])))
+            elif tag == "VME" and len(p) >= 5:
+                x.me, x.capitals, x.majors, x.converted = (_int(v) for v in p[1:5])
             elif tag == "DIST" and len(p) >= 6:
                 x.districts.append(DistrictCount(p[1], p[2] == "1", _int(p[3]), _int(p[4]), _int(p[5])))
         except (ValueError, IndexError):

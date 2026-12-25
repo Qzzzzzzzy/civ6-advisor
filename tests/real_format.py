@@ -3,6 +3,8 @@
 演示数据（mock.py）是整理过的，和真实游戏的原始格式不完全一样；只用它测试会漏掉口径问题。
 """
 
+import re
+
 from civ_mcp import lua as lq
 
 from civ6_advisor.game import ReadOnlyGame
@@ -73,7 +75,10 @@ def lines() -> dict:
                     "GOVSEEN|GOVERNOR_THE_EDUCATOR",
                     "GOVOK|GOVERNOR_THE_EDUCATOR|GOVERNOR_PROMOTION_EDUCATOR_RESEARCHER",
                     "GOVOK|GOVERNOR_THE_EDUCATOR|GOVERNOR_PROMOTION_EDUCATOR_CONNOISSEUR"],
-        "extras": ["TRADE|1|0|0", "ERA|NORMAL|20|1|1"],
+        "extras": ["TRADE|1|0|0", "ERA|NORMAL|20|1|1",
+                   "VON|VICTORY_TECHNOLOGY,VICTORY_CULTURE,VICTORY_CONQUEST,VICTORY_RELIGIOUS,VICTORY_DIPLOMATIC",
+                   "VIC|0|中国|0|50|1|2|12|-1|-1", "VIC|1|蒙古|0|50|0|1|10|-1|-1", "VIC|2||0|50|0|0|15|3|3",
+                   "VME|0|1|3|0"],
         "production": [
             "UNITS:", "UNIT|UNIT_BUILDER|60|5|240", "UNIT|UNIT_ARCHER|60|5|240", "UNIT|UNIT_SETTLER|110|9|440",
             "BUILDINGS:", "BUILDING|BUILDING_LIBRARY|90|8|360", "BUILDING|BUILDING_WALLS|80|7|320",
@@ -81,6 +86,39 @@ def lines() -> dict:
         "settle": ["NONE"],
         "district": ["DPLOT|21,15|0|0|0|0|2|2|Plains Hills"],
     }
+
+
+CHAIN = {  # 区域 → 依次能造的建筑和造价
+    "CAMPUS": [("LIBRARY", 90), ("UNIVERSITY", 250), ("RESEARCH_LAB", 440)],
+    "THEATER": [("AMPHITHEATER", 150), ("MUSEUM_ART", 290), ("BROADCAST_CENTER", 440)],
+    "COMMERCIAL_HUB": [("MARKET", 120), ("BANK", 280), ("STOCK_EXCHANGE", 330)],
+    "INDUSTRIAL_ZONE": [("WORKSHOP", 175), ("FACTORY", 330), ("COAL_POWER_PLANT", 300)],
+    "HARBOR": [("LIGHTHOUSE", 120), ("SHIPYARD", 290), ("SEAPORT", 440)],
+    "HOLY_SITE": [("SHRINE", 70), ("TEMPLE", 120)], "ENCAMPMENT": [("BARRACKS", 90), ("ARMORY", 195)],
+    "ENTERTAINMENT_COMPLEX": [("ARENA", 150), ("ZOO", 360)],
+}
+
+
+def can_build(prod: float, districts=(), buildings=(), extra=(), units=(), more_districts=True) -> list[str]:
+    """按前置关系生成一座城的可造列表：每个区域只给下一级建筑。"""
+    def ln(kind, item, cost, gold=True):
+        return f"{kind}|{item}|{cost}|{max(1, round(cost / max(prod, 1)))}|{cost * 4 if gold else -1}"
+
+    out = ["UNITS:"] + [ln("UNIT", "UNIT_" + u, c) for u, c in units] + ["BUILDINGS:"]
+    for b, c in (("MONUMENT", 60), ("GRANARY", 65), ("WALLS", 80), ("SEWER", 200)):
+        if b not in buildings:
+            out.append(ln("BUILDING", "BUILDING_" + b, c))
+    for d in districts:
+        nxt = next(((b, c) for b, c in CHAIN.get(d, []) if b not in buildings), None)
+        if nxt:
+            out.append(ln("BUILDING", "BUILDING_" + nxt[0], nxt[1]))
+    out += [ln("BUILDING", "BUILDING_" + b, c, False) for b, c in extra]
+    out.append("DISTRICTS:")
+    if more_districts:
+        out += [ln("DISTRICT", "DISTRICT_" + d, 200, False) for d in CHAIN if d not in districts]
+    out.append("PROJECTS:")
+    out += [ln("PROJECT", "PROJECT_ENHANCE_DISTRICT_" + d, 100, False) for d in districts if d in CHAIN]
+    return out + ["REPAIRS:"]
 
 
 # 查询文本里的特征 → 对应哪组数据（顺序有意义，特征更独特的在前）
@@ -104,7 +142,11 @@ class FakeConn:
         self.sent.append((key, code))
         if key in self.broken:
             raise TimeoutError(key)
-        return list(self.data[key])
+        data = self.data[key]
+        if isinstance(data, dict):  # 按城市分开的可造列表
+            # 查询里固定会出现 65536（取低位用），所以首都放最后匹配
+            data = next((v for cid, v in sorted(data.items(), reverse=True) if re.search(rf"\b{cid}\b", code)), [])
+        return list(data)
 
     my_turn = True
 
@@ -126,4 +168,4 @@ def fake_game(data=None, broken=()) -> ReadOnlyGame:
     return g
 
 
-__all__ = ["lq", "lines", "city", "fake_game", "FakeConn"]
+__all__ = ["lq", "lines", "city", "can_build", "fake_game", "FakeConn"]

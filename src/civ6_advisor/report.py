@@ -103,6 +103,17 @@ def findings_block(findings: list[Finding], limit: int | None = None) -> str:
     return "## 需要处理的事项（按优先级）\n" + body + more
 
 
+def victory_section(sit: Situation) -> str:
+    from civ6_advisor.victory import rivals_close, routes
+
+    rs = routes(sit)
+    if not rs:
+        return ""
+    lines = ["## 胜利进度（我方）"] + [f"- {r.kind}：{r.pct:.0f}%（{r.state}）；下一步：{r.next}" for r in rs]
+    lines += [f"- 对手 {n} 的{k}胜利已到 {p:.0f}%" for n, k, p, _ in rivals_close(sit)]
+    return "\n".join(lines)
+
+
 def extras_section(sit: Situation) -> str:
     """贸易、大人物、资源库存、交易（每几回合读一次）。"""
     x = sit.extras
@@ -135,7 +146,7 @@ def full_brief(sit: Situation, findings: list[Finding]) -> str:
     from civ6_advisor.playstyles import brief_section
 
     parts = [header(sit), civ_section(sit), brief_section(sit), city_table(sit), resources_section(sit),
-             extras_section(sit), findings_block(findings)]
+             extras_section(sit), victory_section(sit), findings_block(findings)]
     parts = [p for p in parts if p]
     if sit.errors:
         parts.append("## 数据缺失\n部分数据读取失败，相关分析可能不完整：\n- " + "\n- ".join(sit.errors))

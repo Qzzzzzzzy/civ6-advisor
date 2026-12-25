@@ -76,6 +76,7 @@ QFrame#panel {{ background: {RAISED}; border: none; border-radius: 6px; }}
 QProgressBar {{ background: {LINE}; border: none; border-radius: 1px; max-height: 3px; min-height: 3px; }}
 QProgressBar::chunk {{ background: {SCIENCE}; border-radius: 1px; }}
 QProgressBar#culture::chunk {{ background: {CULTURE}; }}
+QProgressBar#best::chunk {{ background: {BRASS}; }}
 
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QTextBrowser {{ background: {RAISED}; border: none; border-radius: 6px; padding: 6px; }}

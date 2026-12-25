@@ -155,6 +155,28 @@ def _needs(sit: Situation, prof: ResolvedProfile | None) -> dict[str, tuple[floa
     elif gov and any(not s.current_policy for s in gov.slots) and not (gov.available_policies or []):
         add("政体", 10, "有空政策槽但没有能放的政策卡")
 
+    # 区域里的建筑等着升下一级
+    def built(name: str) -> int:
+        from civ6_advisor.buildings import generic
+
+        return sum(1 for c in sit.cities for b in c.buildings or [] if generic(b) == name)
+
+    for have, nxt, item, what in (("LIBRARY", "UNIVERSITY", T + "EDUCATION", "大学"), ("UNIVERSITY", "RESEARCH_LAB", T + "CHEMISTRY", "研究实验室"),
+                                  ("MARKET", "BANK", T + "BANKING", "银行"), ("WORKSHOP", "FACTORY", T + "INDUSTRIALIZATION", "工厂"),
+                                  ("AMPHITHEATER", "MUSEUM_ART", C + "HUMANISM", "博物馆")):
+        n = built(have)
+        if n >= 2 and not built(nxt):
+            add("@" + item, 8 + 4 * min(n, 4), f"{n} 座城等着造{what}")
+    if gov and gov.government_type:
+        from civ6_advisor.rules.government import GOVERNMENTS, current_tier, score
+
+        up = (current_tier(sit) or 0) + 1
+        civics = sit.facts.civics if sit.facts else set()
+        nxt_gov = [t for t, g in GOVERNMENTS.items() if g[0] == up]
+        if up >= 2 and nxt_gov and not any(GOVERNMENTS[t][2] in civics for t in nxt_gov):
+            best = max(nxt_gov, key=lambda t: score(sit, t))
+            add("@" + GOVERNMENTS[best][2], 18, f"解锁{GOVERNMENTS[best][1]}：政策槽更多")
+
     # 扩张
     target = prof.expand if prof else 5
     if phase in ("开局", "前期") and len(sit.cities) < target:

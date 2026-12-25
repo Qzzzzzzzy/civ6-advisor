@@ -152,7 +152,7 @@ def quick_points(sit: Situation) -> list[tuple[int, str]]:
 def era_score(sit: Situation):
     o = sit.overview
     dark, gold, cur = o.era_dark_threshold, o.era_golden_threshold, o.era_score
-    if not dark:  # 原版没有时代分
+    if not dark or o.turn < 10:  # 原版没有时代分；刚开局谈这个太早
         return
     left = sit.extras.countdown_at(o.turn) if sit.extras else None
     when = f"，还有约 {left} 回合换时代" if left is not None else ""

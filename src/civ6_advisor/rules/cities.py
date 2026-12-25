@@ -15,17 +15,17 @@ def _idle(city) -> bool:
 
 @rule
 def idle_production(sit: Situation):
-    from civ6_advisor.production import (buy_instead, district_spot_text, empire_status, is_capital, suggest_for_city,
+    from civ6_advisor.production import (district_spot_text, is_capital, plan_idle, suggest_for_city,
                                          suggestion_text)
 
-    st = empire_status(sit)
+    plan = plan_idle(sit)
     for c in sit.cities:
         if _idle(c):
-            picks = suggest_for_city(sit, c, st)
+            bought, rest = plan[c.city_id]
+            picks = ([p for p in suggest_for_city(sit, c) if p.item == bought[1].item_name] if bought else []) + rest
             action = suggestion_text(picks) if picks else _suggest_build(sit, c)
             # 金币建议已经要在这座城买第一名了：锤子就去造第二名，两条建议不打架
-            bought, rest = buy_instead(sit, c, picks)
-            if bought:
+            if bought and picks:
                 action = (f"直接花 {bought[1].gold_cost} 金买{picks[0].name}（{bought[3]}），"
                           + (f"锤子改造{rest[0].name}：{'；'.join(rest[0].reasons[:2])}" if rest else "锤子再挑一个项目"))
                 picks = rest

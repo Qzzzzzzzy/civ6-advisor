@@ -15,6 +15,7 @@ from civ6_advisor import teach, theme  # noqa: E402
 from civ6_advisor.mock import mock_situation  # noqa: E402
 from civ6_advisor.mute import Mutes, key  # noqa: E402
 from civ6_advisor.rules import Finding, Priority, analyze  # noqa: E402
+from civ6_advisor.smoke import cut_texts  # noqa: E402
 from civ6_advisor.widgets import AdviceRow  # noqa: E402
 
 
@@ -57,6 +58,11 @@ def rows(w):
 
 def texts(widget):
     return "\n".join(x.text() for x in widget.findChildren(QLabel) if not x.isHidden())
+
+
+def settle():
+    for _ in range(5):
+        QCoreApplication.processEvents()
 
 
 def click(widget, text):
@@ -161,6 +167,8 @@ def test_every_font_size_renders(win):
         for i in range(4):
             win.set_tab(i)
             assert not win.grab().isNull()
+            settle()
+            assert cut_texts(win) == [], (name, win.TABS[i])
 
 
 def test_city_tab_agrees_with_the_buy_advice(win):
@@ -267,6 +275,8 @@ def test_connecting_the_log_repository(launch, monkeypatch):
     launch.btn_logs.click()
     click(launch, "1. 建仓库"), click(launch, "2. 生成令牌")
     assert launch.opened == [logsync.NEW_REPO, logsync.NEW_TOKEN]
+    settle()
+    assert cut_texts(launch) == []
     clip = QApplication.clipboard()
     clip.setText("随手复制的别的东西")
     click(launch, "3. 粘贴并连上")
@@ -278,6 +288,8 @@ def test_connecting_the_log_repository(launch, monkeypatch):
     assert clip.text() == ""  # 令牌不留在剪贴板里
     assert until(lambda: not logsync.current.ok) and "公开的" in launch.logs_state.text()
     assert not launch.btn_retry.isHidden() and not launch.logs_steps.isHidden()
+    settle()
+    assert cut_texts(launch) == []
     hub.private = True
     click(launch, "再试一次")  # 改成私有以后不用重新生成令牌
     assert until(lambda: logsync.current.repo) and launch.logs_steps.isHidden() and "已连上" in launch.logs_state.text()

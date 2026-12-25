@@ -44,7 +44,7 @@ jobs:
           $p = Start-Process dist/Civ6Advisor.exe -PassThru
           $done = $p.WaitForExit(90000)
           Get-ChildItem $env:CIV6_ADVISOR_SMOKE, $env:CIV6_ADVISOR_HOME -ErrorAction SilentlyContinue | Format-Table Name, Length
-          Get-Content "$env:CIV6_ADVISOR_SMOKE\github.txt", "$env:CIV6_ADVISOR_HOME\steps.log", "$env:CIV6_ADVISOR_HOME\crash.log" -Encoding utf8 -ErrorAction SilentlyContinue
+          Get-Content "$env:CIV6_ADVISOR_SMOKE\github.txt", "$env:CIV6_ADVISOR_SMOKE\cut.txt", "$env:CIV6_ADVISOR_HOME\steps.log", "$env:CIV6_ADVISOR_HOME\crash.log" -Encoding utf8 -ErrorAction SilentlyContinue
           if (-not $done) { taskkill /IM Civ6Advisor.exe /F; throw "90 秒还没退出" }
           if (-not (Test-Path "$env:CIV6_ADVISOR_SMOKE\ok.txt")) { throw "没有跑完" }
 

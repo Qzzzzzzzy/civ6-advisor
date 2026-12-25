@@ -9,17 +9,33 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from civ6_advisor import logsync
+from civ6_advisor.widgets import ElideLabel
+
+
+def cut_texts(w) -> list[str]:
+    """窗口里哪些文字没地方显示全，被切掉了一截。换了系统字体最容易出这种问题。"""
+    out = []
+    for x in [*w.findChildren(QLabel), *w.findChildren(QPushButton)]:
+        if not x.isVisible() or not x.text() or isinstance(x, ElideLabel):
+            continue
+        wraps = isinstance(x, QLabel) and x.wordWrap()
+        need = x.heightForWidth(x.width()) if wraps else x.minimumSizeHint().height()
+        if x.height() + 2 < need or (not wraps and x.width() + 2 < x.minimumSizeHint().width()):
+            out.append(f"{x.text()[:24]!r} 高 {x.height()}/{need} 宽 {x.width()}/{x.minimumSizeHint().width()}")
+    return out
 
 
 def run(launcher, folder: str) -> None:
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
+    cut: list[str] = []
 
     def shot(w, name):
         assert w.grab().save(str(out / f"{name}.png")), name
+        cut.extend(f"{name}：{t}" for t in cut_texts(w))
 
     def steps():
         yield 1000
@@ -46,6 +62,8 @@ def run(launcher, folder: str) -> None:
         w._quitting = True
         w.close()
         yield 500
+        (out / "cut.txt").write_text("\n".join(cut) or "没有文字被切掉", encoding="utf-8")
+        assert not cut, cut
         (out / "ok.txt").write_text("ok", encoding="utf-8")
         QApplication.quit()
 

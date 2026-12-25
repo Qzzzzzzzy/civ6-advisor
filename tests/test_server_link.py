@@ -34,12 +34,15 @@ def srv(monkeypatch, tmp_path):
 
 def test_answers_and_then_frees_the_connection(srv, monkeypatch):
     async def go(t):
-        monkeypatch.setattr(server, "IDLE_CLOSE", 0.3)
         text = await server.suggest_next_moves()
         assert "第 60 回合" in text and "长沙" in text
         assert "长沙" in await server.get_cities_detail()
         assert "UNIT_BUILDER" in await server.get_production_options(65536)
         assert t.connections == 1 and server._game.conn.is_connected
+        server._closer.cancel()  # 前面慢慢问不算闲着；从这里开始才把「没人问」缩短到零点几秒
+        server._closer = None
+        monkeypatch.setattr(server, "IDLE_CLOSE", 0.3)
+        server._get_game()
         await asyncio.sleep(1.2)
         assert not server._game.conn.is_connected and t.clean == 1  # 没人问了：正常断开，悬浮窗就能连
         assert "UNIT_BUILDER" in await server.get_production_options(65536) and t.connections == 2  # 再问会重新连

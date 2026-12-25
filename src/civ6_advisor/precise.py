@@ -35,6 +35,10 @@ pcall(function()
     end)
   end
 end)
+pcall(function()
+  local w = Map.GetGridSize()
+  print("WRAP|" .. (Map.IsWrapX() and w or 0))
+end)
 -- 和游戏自己的单位面板用同一个判断
 pcall(function()
   for _, u in p:GetUnits():Members() do
@@ -91,6 +95,7 @@ print("""
 class Precise:
     amenities: dict[int, tuple[int, int]] = field(default_factory=dict)  # 城市 → (现有, 需要)
     promotable: set[int] = field(default_factory=set)  # 可以晋升的单位 id
+    wrap: int = 0  # 地图左右相连时的宽度
     pantheon_cost: int = 0  # 0 = 没读到
     governors: dict[str, set[str]] = field(default_factory=dict)  # 总督 → 现在能升的头衔
 
@@ -108,6 +113,8 @@ def parse_precise(lines: list[str]) -> Precise:
                 x.amenities[_int(a[1])] = (_int(a[2]), _int(a[3]))
             elif a[0] == "UPROMO":
                 x.promotable.add(_int(a[1]))
+            elif a[0] == "WRAP":
+                x.wrap = _int(a[1])
             elif a[0] == "PANCOST":
                 x.pantheon_cost = _int(a[1])
             elif a[0] == "GOVSEEN":
@@ -141,9 +148,10 @@ def _rejoin(parts) -> list[str]:
 
 def normalize(sit, x: Precise | None) -> None:
     """就地校正一份刚采集的局势。每份局势只调用一次。"""
-    from civ6_advisor.geo import hex_distance
+    from civ6_advisor.geo import hex_distance, set_wrap
 
     x = x or Precise()
+    set_wrap(x.wrap)
     hostile = hostile_ids(sit)
     enemy_at = {(t.x, t.y) for t in sit.threats if t.owner_id in hostile}
     for c in sit.cities:

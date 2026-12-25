@@ -36,6 +36,7 @@ UnitCommandResults = {PROMOTIONS = 3}
 UnitManager = {CanStartCommand = function(u, cmd) return u.promo, {[3] = u.promo and {11} or {}} end}
 local growth = {GetAmenities=function() return 2 end, GetAmenitiesNeeded=function() return 5 end}
 local c = {GetID=function() return 65536 end, GetGrowth=function() return growth end}
+Map = {GetGridSize=function() return 84, 54 end, IsWrapX=function() return true end}
 Game = {GetLocalPlayer=function() return 0 end, GetReligion=function() return {GetMinimumFaithNextPantheon=function() return 25.0 end} end}
 Players = {[0] = {
   GetCities=function() return {Members=function() return ipairs({c}) end} end,
@@ -56,7 +57,7 @@ def run(extra=""):
 def test_runs():
     out = run()
     x = parse_precise(out)
-    assert x.amenities == {65536: (2, 5)} and x.promotable == {5} and x.pantheon_cost == 25
+    assert x.amenities == {65536: (2, 5)} and x.promotable == {5} and x.pantheon_cost == 25 and x.wrap == 84
     assert x.governors == {"GOV_A": {"L1"}}
     assert out[-1] == "---END---"
 

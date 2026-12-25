@@ -170,3 +170,21 @@ def test_negative_growth_does_not_say_nearly_full():
     d["cities"] = [city(pop=8, housing=9.0, grow=-1)]
     sit, _ = collect(d)
     assert not any("快到住房上限" in x for x in titles(sit))
+
+
+def test_threat_across_the_map_edge():
+    from civ6_advisor.geo import set_wrap
+
+    d = lines()
+    d["cities"] = [city(xy="1,14")]
+    d["threats"] = ["THREAT|63|Barbarian|UNIT_WARRIOR|82,14|100/100|CS:20|RS:0|dist:3|cs:1|uid:9"]
+    d["precise"] = ["WRAP|84"]
+    try:
+        sit, _ = collect(d)
+        f = next(f for f in analyze(sit) if f.title == "长沙 附近有敌军")
+        assert "长沙西 3 格" in f.detail
+        d["precise"] = ["WRAP|0"]
+        sit, _ = collect(d)
+        assert "长沙 附近有敌军" not in titles(sit)
+    finally:
+        set_wrap(0)

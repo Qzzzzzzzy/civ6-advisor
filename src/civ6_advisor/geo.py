@@ -19,9 +19,29 @@ def _cube(x: int, y: int) -> tuple[int, int, int]:
     return q, y, -q - y
 
 
-def hex_distance(x1: int, y1: int, x2: int, y2: int) -> int:
+_wrap = 0  # 地图左右相连时的宽度（格），0 = 不相连
+
+
+def set_wrap(width: int) -> None:
+    """读到地图信息后设置；大多数地图左右相连，最左和最右其实挨着。"""
+    global _wrap
+    _wrap = max(0, width)
+
+
+def _flat_distance(x1: int, y1: int, x2: int, y2: int) -> int:
     a, b = _cube(x1, y1), _cube(x2, y2)
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
+
+
+def _near_x(x1: int, y1: int, x2: int, y2: int) -> int:
+    """绕过地图边缘后离 (x1,y1) 最近的那个 x2。"""
+    if not _wrap:
+        return x2
+    return min((x2, x2 - _wrap, x2 + _wrap), key=lambda x: _flat_distance(x1, y1, x, y2))
+
+
+def hex_distance(x1: int, y1: int, x2: int, y2: int) -> int:
+    return _flat_distance(x1, y1, _near_x(x1, y1, x2, y2), y2)
 
 
 def _center(x: int, y: int) -> tuple[float, float]:
@@ -34,7 +54,7 @@ def _center(x: int, y: int) -> tuple[float, float]:
 def direction(fx: int, fy: int, tx: int, ty: int) -> str:
     """从 (fx,fy) 看 (tx,ty) 在哪个方向（八方位）。"""
     ax, ay = _center(fx, fy)
-    bx, by = _center(tx, ty)
+    bx, by = _center(_near_x(fx, fy, tx, ty), ty)
     ang = math.degrees(math.atan2(by - ay, bx - ax)) % 360
     return DIRS[int((ang + 22.5) // 45) % 8]
 

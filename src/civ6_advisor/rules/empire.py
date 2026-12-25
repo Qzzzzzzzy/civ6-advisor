@@ -6,6 +6,7 @@ from civ6_advisor.game import Situation
 from civ6_advisor.civs import ResolvedProfile, profile_for
 from civ6_advisor.geo import Plot, describe, describe_sit
 from civ6_advisor.names import resource_cn
+from civ6_advisor.precise import is_builder
 from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
 
 
@@ -27,13 +28,15 @@ def _resource_plot(r: str) -> Plot | None:
 def gold(sit: Situation):
     o = sit.overview
     if o.gold_per_turn < 0:
-        turns_left = o.gold / -o.gold_per_turn if o.gold_per_turn else 999
+        turns_left = max(0.0, o.gold / -o.gold_per_turn)
         pr = Priority.URGENT if turns_left < 10 else Priority.HIGH
+        when = (f"约 {turns_left:.0f} 回合后归零（归零后会自动解散单位）。" if turns_left >= 1
+                else "已经见底，再亏下去会自动解散单位。")
         yield Finding(
             pr,
             "经济",
             "金币入不敷出",
-            f"每回合 {o.gold_per_turn:+.1f}，余额 {o.gold:.0f}，约 {turns_left:.0f} 回合后归零（归零后会自动解散单位）。"
+            f"每回合 {o.gold_per_turn:+.1f}，余额 {o.gold:.0f}，{when}"
             f" 维护费 {o.total_maintenance:.0f}，其中单位 {o.unit_maintenance}。",
             "解散过时单位，建商业中心/港口，开贸易路线。",
         )
@@ -67,7 +70,7 @@ def research_and_civics(sit: Situation):
                     tag="eureka",
                 )
         elif boosted and not any(t.name == o.current_research for t in boosted):
-            names = "、".join(f"{t.name}({t.turns}回合)" for t in boosted[:4])
+            names = "、".join(t.name + (f"（{t.turns} 回合）" if t.turns > 0 else "") for t in boosted[:4])
             yield Finding(
                 Priority.LOW,
                 "科技文化",
@@ -78,7 +81,7 @@ def research_and_civics(sit: Situation):
             )
         boosted_c = [c for c in sit.tech.available_civics if c.boosted and c.progress_pct < 100]
         if boosted_c and not any(c.name == o.current_civic for c in boosted_c):
-            names = "、".join(f"{c.name}({c.turns}回合)" for c in boosted_c[:4])
+            names = "、".join(c.name + (f"（{c.turns} 回合）" if c.turns > 0 else "") for c in boosted_c[:4])
             yield Finding(Priority.LOW, "科技文化", "有已触发鼓舞的市政", f"{names}。", "优先推进打折的市政。",
                           tag="eureka")
 
@@ -103,14 +106,18 @@ def fillable_slots(g) -> list[tuple[object, list]]:
     if not g:
         return []
     used = {s.current_policy for s in g.slots if s.current_policy}
-    cards = [p for p in (g.available_policies or []) if p.policy_type not in used]
+    from civ6_advisor.rules.decisions import DARK_AGE
+
+    cards = [p for p in (g.available_policies or [])
+             if p.policy_type not in used and p.policy_type.upper().removeprefix("POLICY_") not in DARK_AGE]
     out = []
     taken: set[str] = set()
     for s in g.slots:
         if s.current_policy:
             continue
         if s.slot_type == "SLOT_WILDCARD":
-            fit = [p for p in cards if p.slot_type in ("SLOT_MILITARY", "SLOT_ECONOMIC", "SLOT_DIPLOMATIC", "SLOT_WILDCARD")]
+            fit = [p for p in cards if p.slot_type in ("SLOT_MILITARY", "SLOT_ECONOMIC", "SLOT_DIPLOMATIC", "SLOT_WILDCARD",
+                                                          "SLOT_GREAT_PERSON")]
         else:
             fit = [p for p in cards if p.slot_type == s.slot_type]
         fit = [p for p in fit if p.policy_type not in taken]
@@ -220,7 +227,7 @@ def _blocked_text(sit: Situation, blocked) -> str:
 
 @rule
 def builders_and_resources(sit: Situation):
-    builders = [u for u in sit.units if u.build_charges > 0]
+    builders = [u for u in sit.units if is_builder(u)]
     builders_queued = [c.name for c in sit.cities if (c.currently_building or "").upper() == "UNIT_BUILDER"]
     prof = profile(sit)
     if sit.facts is None:
@@ -354,22 +361,55 @@ def expansion(sit: Situation):
         )
 
 
+# 会卡住「下一回合」的通知 → 去哪里处理。上游给的提示是工具调用名，玩家看不懂，所以不用
+NOTIFY = {
+    "CONSIDER_GOVERNMENT_CHANGE": "打开政府界面，看看要不要换政体；换的话顺便把政策卡插满。",
+    "CHOOSE_PANTHEON": "打开宗教界面选一个万神殿信条。",
+    "CHOOSE_RELIGION": "把大预言家移到圣地，创立宗教并选信条。",
+    "CHOOSE_BELIEF": "打开宗教界面选新的信条。",
+    "DIPLOMACY_SESSION": "有文明在找你谈话，先回应它。",
+    "UNIT_PROMOTION": "选中单位点晋升：当场回 50 血，但会用掉本回合行动。",
+    "CLAIM_GREAT_PERSON": "打开大人物界面招募，不想要可以放弃。",
+    "COMMEMORATION": "打开时代界面选着力点。",
+    "WORLD_CONGRESS_BLOCKING": "世界议会开会了，投完票才能继续。",
+    "WORLD_CONGRESS_SPECIAL_SESSION_BLOCKING": "世界议会特别会议，投完票才能继续。",
+}
+
+
+def _already_covered(sit: Situation) -> tuple[str, ...]:
+    """其他规则这回合已经给了更具体建议的通知类型。"""
+    out = ["CHOOSE_TECH", "CHOOSE_CIVIC", "CHOOSE_PRODUCTION", "CHOOSE_CITY_PRODUCTION", "FILL_CIVIC_SLOT",
+           "GOVERNOR_APPOINTMENT", "GOVERNOR_PROMOTION", "GIVE_INFLUENCE_TOKEN"]
+    if any(u.needs_promotion for u in sit.units):
+        out.append("UNIT_PROMOTION")
+    if sit.pantheon and not sit.pantheon.has_pantheon and sit.pantheon.available_beliefs:
+        out.append("CHOOSE_PANTHEON")
+    x = sit.extras
+    if x is not None and x.ded_choices and x.ded_allowed > len(x.ded_active):
+        out.append("COMMEMORATION")
+    if x is not None and any(g.can_recruit for g in x.great_people):
+        out.append("CLAIM_GREAT_PERSON")
+    if any("GREAT_PROPHET" in u.unit_type.upper() for u in sit.units):
+        out.append("CHOOSE_RELIGION")
+    return tuple(out)
+
+
 @rule
 def action_required_notifications(sit: Situation):
-    # 选科技/市政/生产这几类已经由其他规则覆盖，这里跳过避免重复
-    covered = ("CHOOSE_TECH", "CHOOSE_CIVIC", "CHOOSE_PRODUCTION", "CHOOSE_CITY_PRODUCTION",
-               "FILL_CIVIC_SLOT", "GOVERNOR_APPOINTMENT", "GIVE_INFLUENCE_TOKEN")
-    pending = [
-        n for n in sit.notifications
-        if n.is_action_required and not any(k in n.type_name for k in covered)
-    ]
-    for n in pending[:5]:
-        yield Finding(
-            Priority.HIGH,
-            "通知",
-            n.message or n.type_name,
-            n.resolution_hint or "游戏里有待处理的事项，会阻止结束回合。",
-        )
+    covered = _already_covered(sit)
+    seen = set()
+    for n in sit.notifications:
+        t = n.type_name.upper()
+        if not n.is_action_required or t in seen or any(k in t for k in covered):
+            continue
+        how = next((v for k, v in NOTIFY.items() if k in t), None)
+        if how is None and "CHOOSE" not in t:
+            continue  # 只是通报消息（总督到任、议会结果等），不用玩家处理
+        seen.add(t)
+        yield Finding(Priority.HIGH, "通知", n.message or "有待处理的事项",
+                      how or "点右下角的提示处理，不处理没法结束回合。")
+        if len(seen) >= 5:
+            break
 
 
 @rule

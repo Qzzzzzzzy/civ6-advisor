@@ -18,6 +18,7 @@ from civ_mcp.game_state import GameState
 from civ6_advisor.civ_info import CIV_IDENTITY_LUA, CivIdentity, parse_identity
 from civ6_advisor.extras import EXTRAS_LUA, Extras, parse_extras
 from civ6_advisor.facts import FACTS_LUA, EmpireFacts, parse_facts
+from civ6_advisor.precise import PRECISE_LUA, Precise, normalize, parse_precise
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,17 @@ READ_ONLY_METHODS = frozenset(
         "get_pantheon_status",
     }
 )
+
+
+# 上游的城市查询遇到失效的生产项时会顺手把它从队列里删掉；军师只读，去掉这一句
+_QUEUE_WRITE = "pcall(function() bq:RemoveAt(0) end)"
+
+
+def cities_query() -> str:
+    lua = lq.build_cities_query().replace(_QUEUE_WRITE, "")
+    if "RemoveAt" in lua:
+        raise RuntimeError("civ6-mcp 的城市查询变了，仍包含修改生产队列的语句，已拒绝发送")
+    return lua
 
 
 class ReadOnlyGame:
@@ -84,6 +96,26 @@ class ReadOnlyGame:
 
         with step("读贸易/大人物/资源库存/交易"):
             return parse_extras(await self._gs.conn.execute_write(EXTRAS_LUA, timeout=8.0), turn)
+
+    async def get_game_overview(self) -> lq.GameOverview:
+        """直接读概况。上游的同名方法第一次调用时会顺带把城市、单位等再完整读一遍，这里用不上。"""
+        from civ6_advisor.steplog import step
+
+        with step("get_game_overview"):
+            return lq.parse_overview_response(await self._gs.conn.execute_write(lq.build_overview_query()))
+
+    async def get_cities(self):
+        from civ6_advisor.steplog import step
+
+        with step("get_cities"):
+            return lq.parse_cities_response(await self._gs.conn.execute_write(cities_query()))
+
+    async def get_precise(self) -> Precise:
+        """宜居度净值、可晋升单位、万神殿价格、总督可升头衔（固定的只读查询，InGame 环境）。"""
+        from civ6_advisor.steplog import step
+
+        with step("读宜居度/晋升/总督头衔"):
+            return parse_precise(await self._gs.conn.execute_write(PRECISE_LUA, timeout=8.0))
 
     def __getattr__(self, name: str) -> Any:
         if name not in READ_ONLY_METHODS:
@@ -125,6 +157,7 @@ class Situation:
     pantheon: object | None = None  # lq.PantheonStatus：有没有万神殿、可选信仰
     playstyle: str | None = None  # 玩家开启的流派 id（playstyles.py），None = 常规推荐
     extras: Extras | None = None  # 贸易路线、大人物、资源库存、交易（每隔几回合读一次，中间沿用）
+    pantheon_cost: int = 25  # 选万神殿要多少信仰（随游戏速度变）
     free_swap: bool = False  # 本回合刚完成市政：换政策卡免费（coach.Tracker 跨回合比较得出）
     errors: list[str] = field(default_factory=list)  # 部分查询失败时记录
     taken_at: float = field(default_factory=time.time)
@@ -164,6 +197,13 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
     await grab("civ", game.get_civ_identity)
     await grab("facts", game.get_facts)
     await grab("pantheon", game.get_pantheon_status)
+    precise = None
+    try:
+        precise = await game.get_precise()
+    except Exception as e:  # noqa: BLE001
+        log.warning("采集 precise 失败: %s", e)
+        sit.errors.append(f"precise: {e}")
+    normalize(sit, precise)
     if lite:
         extras = None
     if extras is True:

@@ -73,7 +73,8 @@ def test_governor_victor_when_threatened_magnus_when_expanding():
 def test_governor_promotion_when_all_appointed():
     sit = mock_situation()
     sit.threats = []
-    promo = [lq.GovernorPromotion("P1", "测量员", "x", 1), lq.GovernorPromotion("P2", "供给", "开拓者不掉人口", 1)]
+    promo = [lq.GovernorPromotion("GOVERNOR_PROMOTION_RESOURCE_MANAGER_SURPLUS_LOGISTICS", "剩余物流", "x", 1),
+             lq.GovernorPromotion("GOVERNOR_PROMOTION_RESOURCE_MANAGER_EXPEDITION", "供给", "开拓者不掉人口", 1)]
     sit.governors = lq.GovernorStatus(1, 1, False, [
         lq.AppointedGovernor("GOVERNOR_THE_RESOURCE_MANAGER", "马格努斯", 65536, "西安", True, 0, promo)])
     f = find(sit, "总督：给马格努斯升")

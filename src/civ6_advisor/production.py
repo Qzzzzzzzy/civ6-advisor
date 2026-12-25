@@ -12,6 +12,7 @@ from civ6_advisor.civs import ResolvedProfile, profile_for
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import hex_distance
 from civ6_advisor.names import is_idle, production_cn
+from civ6_advisor.precise import hostile_ids, is_builder
 from civ6_advisor.rules.base import game_phase
 
 # 军事单位按时代从强到弱的偏好（选能造的里面最靠前的）
@@ -64,7 +65,7 @@ def is_capital(city) -> bool:
 
 def _has_district(city, generic: str) -> bool:
     for d in city.districts or []:
-        d = d.upper()
+        d = d.upper().split("@")[0]
         if not d.startswith("DISTRICT_"):
             d = "DISTRICT_" + d
         if d == generic or UNIQUE_DISTRICT_OF.get(d) == generic:
@@ -84,7 +85,7 @@ def empire_status(sit: Situation) -> dict:
         "prof": prof,
         "settlers": sum(1 for u in sit.units if "SETTLER" in u.unit_type.upper()),
         "settlers_queued": sum(1 for q in queued if q.upper() == "UNIT_SETTLER"),
-        "builders": sum(1 for u in sit.units if u.build_charges > 0 or "BUILDER" in u.unit_type.upper()),
+        "builders": sum(1 for u in sit.units if is_builder(u)),
         "builders_queued": sum(1 for q in queued if q.upper() == "UNIT_BUILDER"),
         "target": _target(sit, prof),
         "phase": game_phase(sit),
@@ -101,7 +102,7 @@ def _target(sit: Situation, prof) -> int:
 
 
 def _threatened(sit: Situation, city) -> bool:
-    hostile = {63} | {c.player_id for c in sit.diplomacy if c.is_at_war}
+    hostile = hostile_ids(sit)
     return any(t.owner_id in hostile and hex_distance(city.x, city.y, t.x, t.y) <= 4 for t in sit.threats)
 
 
@@ -140,6 +141,8 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
             add("UNIT_SETTLER", 6, f"只要 {t} 回合（12 回合内能出就值得造）")
         elif t and t > 15:
             add("UNIT_SETTLER", -12, f"要 {t} 回合太慢，最好用金币买或者先长人口/产能")
+        if threatened:
+            add("UNIT_SETTLER", -35, "附近有敌军，先守住再出")
     # 建造者
     if sit.facts is not None:
         unimproved = len(sit.facts.improvable_now)  # 只算现在就能改良的（共同事实）

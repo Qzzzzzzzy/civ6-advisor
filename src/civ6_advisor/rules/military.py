@@ -7,6 +7,7 @@ from collections import defaultdict
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import Plot, describe, describe_sit, nearest_city
 from civ6_advisor.names import unit_cn
+from civ6_advisor.precise import hostile_ids
 from civ6_advisor.rules.base import Finding, Priority, hex_distance, rule
 
 DANGER_RADIUS = 4  # 敌军离城市多少格以内算威胁
@@ -14,9 +15,7 @@ WATCH_RADIUS = 6
 
 
 def _hostile_ids(sit: Situation) -> set[int]:
-    ids = {63}  # 蛮族
-    ids |= {c.player_id for c in sit.diplomacy if c.is_at_war}
-    return ids
+    return hostile_ids(sit)
 
 
 def _short(unit_type: str) -> str:
@@ -196,8 +195,8 @@ def wounded_units(sit: Situation):
                 yield Finding(
                     Priority.HIGH,
                     "单位",
-                    f"{u.name} 残血且身边有敌人",
-                    f"血量 {u.health}/{u.max_health}，在{describe_sit(sit, u.x, u.y)}。",
+                    f"{u.name} 残血且身边有敌人" + (f"（{describe_sit(sit, u.x, u.y)}）" if sit.cities else ""),
+                    f"血量 {u.health}/{u.max_health}。",
                     action,
                     plots=plots,
                 )
@@ -211,9 +210,9 @@ def promotions_upgrades(sit: Situation):
         yield Finding(
             Priority.MEDIUM if wounded else Priority.LOW,
             "单位",
-            f"{len(promo)} 个单位可以晋升" + ("（有残血的，晋升能回血）" if wounded else ""),
+            f"{len(promo)} 个单位可以晋升" + ("（有残血的，晋升能回 50 血）" if wounded else ""),
             "、".join(promo[:6]) + ("等" if len(promo) > 6 else ""),
-            "晋升会回满血，残血单位尤其应该先晋升。",
+            "晋升当场回 50 血，但会用掉这个单位本回合的行动：打完或撤到安全处再升。",
         )
     gold = sit.overview.gold
     ups = [u for u in sit.units if u.can_upgrade and u.upgrade_cost and u.upgrade_cost <= gold]

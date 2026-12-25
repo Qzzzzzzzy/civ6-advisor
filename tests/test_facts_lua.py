@@ -42,6 +42,7 @@ local function mkplot(x, y)
   function p:GetOwner() if math.abs(self.x - 10) <= 1 and math.abs(self.y - 10) <= 1 then return 0 end return -1 end
   function p:GetResourceType() if self.x == 11 and self.y == 10 then return 0 elseif self.x == 9 and self.y == 10 then return 1 end return -1 end
   function p:GetImprovementType() return -1 end
+  function p:GetDistrictType() if self.x == 9 and self.y == 9 then return 1 end return -1 end
   function p:GetTerrainType() if self.x < 10 then return 0 end return 1 end
   function p:IsHills() return self.y == 11 end
   function p:GetFeatureType() if self.y == 9 then return 0 end return -1 end

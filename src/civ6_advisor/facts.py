@@ -55,7 +55,7 @@ for _, city in p:GetCities():Members() do
     if plot and plot:GetOwner() == me and not seen[plot:GetIndex()] then
       seen[plot:GetIndex()] = true
       local rt = plot:GetResourceType()
-      if rt >= 0 and plot:GetImprovementType() < 0 then
+      if rt >= 0 and plot:GetImprovementType() < 0 and plot:GetDistrictType() < 0 then
         local ri = GameInfo.Resources[rt]
         local visible = true
         if ri then
@@ -100,6 +100,10 @@ for _, city in p:GetCities():Members() do
         local rt = plot:GetResourceType()
         if rt >= 0 then
           local ri = GameInfo.Resources[rt]
+          if ri then  -- 还没研究出来的资源玩家看不见，不能算进去
+            local okV, v = pcall(function() return pres:IsResourceVisible(ri.Hash) end)
+            if okV and not v then ri = nil end
+          end
           local imps = ri and impFor[ri.ResourceType]
           if imps and imps[1] then add("RES_" .. imps[1].ImprovementType) end
           if ri then add(ri.ResourceClassType or "RESOURCECLASS_BONUS") end

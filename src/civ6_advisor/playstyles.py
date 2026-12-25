@@ -128,7 +128,7 @@ def civics(**kw) -> dict:
 SPACE_TECH = techs(WRITING=(15, "学院区"), EDUCATION=(25, "大学"), APPRENTICESHIP=(12, "工业区"),
                    INDUSTRIALIZATION=(15, "工厂"), ROCKETRY=(30, "太空港"), SCIENTIFIC_THEORY=(10, "研究实验室路线"))
 RELIGION_TECH = techs(ASTROLOGY=(40, "圣地 → 宗教，抢名额"))
-RELIGION_CIVIC = civics(MYSTICISM=(12, "宗教路线"), THEOLOGY=(22, "神庙信条 + 神权"))
+RELIGION_CIVIC = civics(MYSTICISM=(12, "宗教路线"), THEOLOGY=(22, "神庙"), REFORMED_CHURCH=(12, "神权政体"))
 CULTURE_CIVIC = civics(DRAMA_POETRY=(25, "剧院广场"), HUMANISM=(18, "博物馆/考古"), NATURAL_HISTORY=(18, "考古学家"),
                        CONSERVATION=(10, "国家公园"))
 WAR_CIVIC = civics(MILITARY_TRADITION=(15, "侧翼/支援加成"), POLITICAL_PHILOSOPHY=(15, "寡头/独裁"))
@@ -168,7 +168,7 @@ def religion_rush(civ, name, pitch, goal="宗教", extra_core=(), after=(), **kw
         Step("占星术", tech("ASTROLOGY"), 20),
         Step("第一座圣地", dist("HOLY_SITE"), 40),
         Step("创立宗教", religion(), 65, "大先知一出就创教"),
-        Step("神学（神权、神庙信条）", civic("THEOLOGY"), 100),
+        Step("神学（解锁神庙）", civic("THEOLOGY"), 100),
         Step("任命莫克夏（信仰买东西、传教更强）", gov(MOKSHA), 110),
         *after,
     ]
@@ -228,7 +228,7 @@ def _all() -> list[Playstyle]:
           ["每回合先看哪个尤里卡最容易触发，再安排单位和生产", "每种专业区域早建一个（汉谟拉比送首个建筑）", "基础科研只有一半，别硬研究没尤里卡的科技"],
           "平哥拉 → 马格努斯",
           [S("书写（学院区）", tech("WRITING"), 25), S("学院区", dist("CAMPUS"), 50),
-           S("扩到 5 座城", cities(5), 70), S("学院、商业、剧院、圣地各一个", dist("COMMERCIAL_HUB"), 100),
+           S("扩到 5 座城", cities(5), 70), S("商业中心（每种专业区都早建一个）", dist("COMMERCIAL_HUB"), 100),
            S("太空港", dist("SPACEPORT"), 230)],
           tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (20, "流派核心")}),
         P("CIVILIZATION_BRAZIL_CARNIVAL", "CIVILIZATION_BRAZIL", "雨林狂欢节伟人流",
@@ -403,7 +403,7 @@ def _all() -> list[Playstyle]:
           "对方进黄金时代就打（+10），总督压忠诚夺城。", "征服",
           ["盯住邻居的时代状态", "总督派到边境城", "契马穆尔放高魅力"],
           "维克托 → 梁 → 平哥拉",
-          [S("扩到 4 座城", cities(4), 60), S("2 个总督", gov(VICTOR), 90),
+          [S("扩到 4 座城", cities(4), 60), S("任命维克托", gov(VICTOR), 90),
            S("火药", tech("GUNPOWDER"), 160)],
           tech=techs(GUNPOWDER=(20, "马隆突袭者路线")), civic=WAR_CIVIC),
         P("CIVILIZATION_MAYA_SIX", "CIVILIZATION_MAYA", "六格内天文台飞天流",

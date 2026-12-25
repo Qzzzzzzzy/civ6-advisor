@@ -105,7 +105,7 @@ def _policy_score(sit: Situation, ptype: str) -> tuple[float, str]:
 
     if p == "GOD_KING":
         faith = (pan.faith_balance if pan and pan.faith_balance is not None else sit.overview.faith) or 0
-        if not has_pantheon and faith >= PANTHEON_COST:
+        if not has_pantheon and faith >= sit.pantheon_cost:
             return 4, "信仰已经够选万神殿了，先去选万神殿，这张卡用处不大"
         if not has_pantheon:
             return 30, "还没有万神殿：+1 信仰让万神殿早几回合到手"
@@ -195,13 +195,13 @@ def _policy_score(sit: Situation, ptype: str) -> tuple[float, str]:
         return (10 if "征服" in focus else 3), "伟大将军点 +2"
     if p == "RATIONALISM":
         k = _count_district(sit, "DISTRICT_CAMPUS")
-        return (5 + 4 * k if k >= 2 else 2), "学院区建筑科研 +50%（城市人口高时更多）"
+        return (5 + 4 * k if k >= 2 else 2), "学院区建筑科研：城市人口 15 以上 +50%，相邻加成 4 以上再 +50%"
     if p == "FREE_MARKET":
         k = _count_district(sit, "DISTRICT_COMMERCIAL_HUB")
-        return (5 + 4 * k if k >= 2 else 2), "商业中心建筑金币 +50%"
+        return (5 + 4 * k if k >= 2 else 2), "商业中心建筑金币：城市人口 15 以上 +50%，相邻加成 4 以上再 +50%"
     if p == "GRAND_OPERA":
         k = _count_district(sit, "DISTRICT_THEATER")
-        return (5 + 4 * k if k >= 2 else 2), "剧院广场建筑文化 +50%"
+        return (5 + 4 * k if k >= 2 else 2), "剧院广场建筑文化：城市人口 15 以上 +50%，相邻加成 4 以上再 +50%"
     if p == "GOTHIC_ARCHITECTURE":
         return 3, "中世纪/文艺复兴奇观加速"
     return 0, ""
@@ -219,6 +219,10 @@ def _amenity_trouble(sit: Situation) -> bool:
     return any(c.amenities < 0 for c in sit.cities)
 
 
+DARK_AGE = {"ISOLATIONISM", "MONASTICISM", "INQUISITION", "TWILIGHT_VALOR", "ROBBER_BARONS", "ELITE_FORCES",
+            "COLLECTIVISM", "LETTERS_OF_MARQUE", "ROGUE_STATE", "DECENTRALIZATION", "DESPOTIC_PATERNALISM",
+            "SOFT_TARGETS", "CYBER_WARFARE", "DISINFORMATION_CAMPAIGN", "FLOWER_POWER", "AUTOMATED_WORKFORCE"}
+
 SLOT_CN = {"SLOT_MILITARY": "军事", "SLOT_ECONOMIC": "经济", "SLOT_DIPLOMATIC": "外交", "SLOT_WILDCARD": "通配",
            "SLOT_GREAT_PERSON": "伟人"}
 WILD_OK = {"SLOT_MILITARY", "SLOT_ECONOMIC", "SLOT_DIPLOMATIC", "SLOT_WILDCARD", "SLOT_GREAT_PERSON"}
@@ -231,6 +235,8 @@ def plan_policies(sit: Situation) -> list[dict]:
         return []
     cards: dict[str, tuple] = {}
     for p in g.available_policies or []:
+        if p.policy_type.upper().removeprefix("POLICY_") in DARK_AGE:
+            continue  # 黑暗时代卡都有明显的代价（比如不能造开拓者），不能当填空卡推荐
         cards[p.policy_type] = (p, *_policy_score(sit, p.policy_type))
     # 已经插着的卡可能不在"可用"列表里，补上分数
     cur_score = {s.current_policy: _policy_score(sit, s.current_policy)[0] for s in g.slots if s.current_policy}
@@ -288,9 +294,6 @@ def policy_advice(sit: Situation):
 
 # ------------------------------------------------------------------ 万神殿
 
-PANTHEON_COST = 25  # 标准速度
-
-
 def _pantheon_score(sit: Situation, btype: str) -> tuple[float, str]:
     f = sit.facts
     t = (lambda *k: f.count(*k)) if f is not None else (lambda *k: 0)
@@ -333,9 +336,8 @@ def _pantheon_score(sit: Situation, btype: str) -> tuple[float, str]:
         n = t("FEATURE_VOLCANO", "FEATURE_GEOTHERMAL_FISSURE")
         return (8 + 5 * n if n >= 2 else 2), f"火山土/地热 +信仰（周围 {n} 处）"
     if b == "LADY_OF_THE_REEDS_AND_MARSHES":
-        n = t("FEATURE_MARSH", "FEATURE_OASIS", "FEATURE_FLOODPLAINS", "FEATURE_FLOODPLAINS_GRASSLAND",
-              "FEATURE_FLOODPLAINS_PLAINS")
-        return (8 + 4 * n if n >= 4 else 4), f"沼泽/绿洲/泛滥平原 +2 锤（周围 {n} 格）"
+        n = t("FEATURE_MARSH", "FEATURE_OASIS", "FEATURE_FLOODPLAINS")  # 只有沙漠泛滥平原算
+        return (8 + 4 * n if n >= 4 else 4), f"沼泽/绿洲/沙漠泛滥平原加生产力（周围 {n} 格）"
     if b == "RELIGIOUS_IDOLS":
         n = t("RES_IMPROVEMENT_MINE")
         return (8 + 3 * n if n >= 4 else 4), f"奢侈品/加成资源上的矿山 +2 信仰（周围可开矿资源 {n} 个）"
@@ -372,18 +374,18 @@ def pantheon_advice(sit: Situation):
     if not pan or pan.has_pantheon or not pan.available_beliefs:
         return
     faith = pan.faith_balance if pan.faith_balance is not None else sit.overview.faith
-    if faith < PANTHEON_COST * 0.6:
+    if faith < sit.pantheon_cost * 0.6:
         return
     ranked = sorted(((*_pantheon_score(sit, b.belief_type), b) for b in pan.available_beliefs), key=lambda x: -x[0])
     best = ranked[0]
     alts = "、".join(f"{x[2].name}" for x in ranked[1:3])
-    if faith >= PANTHEON_COST:
+    if faith >= sit.pantheon_cost:
         yield Finding(Priority.HIGH, "宗教", f"现在就能选万神殿：{best[2].name}",
-                      f"{best[1]}。备选：{alts}。万神殿先到先得，别人选走就没了。",
+                      f"{best[1] or best[2].description}。" + (f"备选：{alts}。" if alts else "") + "万神殿先到先得，别人选走就没了。",
                       f"宗教界面选「{best[2].name}」。")
     else:
-        yield Finding(Priority.LOW, "宗教", f"万神殿快攒够了（{faith:.0f}/{PANTHEON_COST}），打算选 {best[2].name}",
-                      f"{best[1]}。备选：{alts}。", "攒够信仰后马上选，没有万神殿前可以插「君主崇拜」加速。")
+        yield Finding(Priority.LOW, "宗教", f"万神殿快攒够了（{faith:.0f}/{sit.pantheon_cost}），打算选 {best[2].name}",
+                      f"{best[1] or best[2].description}。" + (f"备选：{alts}。" if alts else ""), "攒够信仰后马上选，没有万神殿前可以插「君主崇拜」加速。")
 
 
 # ------------------------------------------------------------------ 总督
@@ -393,16 +395,31 @@ GOV = {
     "GOVERNOR_THE_AMBASSADOR": "阿玛尼", "GOVERNOR_THE_DEFENDER": "维克托", "GOVERNOR_THE_MERCHANT": "雷娜",
     "GOVERNOR_THE_CARDINAL": "莫克夏", "GOVERNOR_IBRAHIM": "易卜拉欣",
 }
-# 升级时优先的头衔（中英文名关键字都认）
+# 升级时优先的头衔，靠前的先选：按内部类型名认，不受游戏语言影响
 GOOD_PROMOTIONS = {
-    "GOVERNOR_THE_RESOURCE_MANAGER": ("供给", "Provision"),
-    "GOVERNOR_THE_EDUCATOR": ("鉴赏家", "Connoisseur", "研究员", "Researcher", "资助", "Grants"),
-    "GOVERNOR_THE_BUILDER": ("护城河", "Guildmaster", "行会", "Zoning", "分区"),
-    "GOVERNOR_THE_AMBASSADOR": ("使节", "Emissary", "宗主", "Puppeteer"),
-    "GOVERNOR_THE_DEFENDER": ("驻防", "Garrison", "要塞", "Embrasure"),
-    "GOVERNOR_THE_MERCHANT": ("林业", "Forestry", "承包商", "Contractor"),
-    "GOVERNOR_THE_CARDINAL": ("主教", "Bishop", "神圣建筑师", "Divine Architect"),
+    "GOVERNOR_THE_RESOURCE_MANAGER": ("EXPEDITION", "PROVISION", "SURPLUS_LOGISTICS"),
+    "GOVERNOR_THE_EDUCATOR": ("CONNOISSEUR", "RESEARCHER", "GRANTS", "SPACE_INITIATIVE"),
+    "GOVERNOR_THE_BUILDER": ("ZONING_COMMISSIONER", "AQUACULTURE", "WATER_WORKS"),
+    "GOVERNOR_THE_AMBASSADOR": ("EMISSARY", "AFFLUENCE", "PUPPETEER"),
+    "GOVERNOR_THE_DEFENDER": ("GARRISON_COMMANDER", "EMBRASURE", "DEFENSE_LOGISTICS"),
+    "GOVERNOR_THE_MERCHANT": ("FORESTRY_MANAGEMENT", "HARBORMASTER", "TAX_COLLECTOR", "CONTRACTOR"),
+    "GOVERNOR_THE_CARDINAL": ("GRAND_INQUISITOR", "LAYING_ON_OF_HANDS", "CITADEL_OF_GOD", "DIVINE_ARCHITECT"),
 }
+
+
+def gov_name(info) -> str:
+    """优先用游戏里显示的名字（译名和本项目的叫法可能不同），读到英文时才用中文兜底。"""
+    n = getattr(info, "name", "") or ""
+    return n if n and not n.isascii() else GOV.get(info.governor_type, n)
+
+
+def _pick_promotion(a):
+    keys = GOOD_PROMOTIONS.get(a.governor_type, ())
+    for k in keys:
+        for p in a.available_promotions:
+            if p.promotion_type.upper().endswith(k):
+                return p
+    return min(a.available_promotions, key=lambda p: p.level)
 
 
 def _capital(sit: Situation):
@@ -429,7 +446,7 @@ def _governor_plan(sit: Situation, gtype: str) -> tuple[float, str, object]:
         return 5 + style_bonus, "防守型，边境城用", cap
     if gtype == "GOVERNOR_THE_AMBASSADOR":
         if loyal:
-            return 34 + style_bonus, f"{loyal[0].name} 忠诚在掉：阿玛尼放过去 +8 忠诚", loyal[0]
+            return 34 + style_bonus, f"{loyal[0].name} 忠诚在掉：任何总督到位都给 +8，阿玛尼不耽误别的城", loyal[0]
         return 12 + style_bonus + (8 if "外交" in focus else 0), "也可以派到城邦当宗主（时代分 + 宗主奖励）", None
     if gtype == "GOVERNOR_THE_RESOURCE_MANAGER":
         exp = _need_settlers(sit)
@@ -441,7 +458,7 @@ def _governor_plan(sit: Situation, gtype: str) -> tuple[float, str, object]:
     if gtype == "GOVERNOR_THE_BUILDER":
         civ = sit.civ.civ_type if sit.civ else ""
         w = civ in ("CIVILIZATION_CHINA", "CIVILIZATION_EGYPT", "CIVILIZATION_FRANCE") or bool(_building(sit, *EARLY_WONDERS))
-        return 12 + style_bonus + (14 if w else 0), "城里新建造者 +1 次数，建筑/区域加速" + ("，适合冲奇观" if w else ""), cap
+        return 12 + style_bonus + (14 if w else 0), "这座城新造的建造者 +1 次数" + ("，适合冲奇观" if w else ""), cap
     if gtype == "GOVERNOR_THE_MERCHANT":
         late = sit.overview.turn > 90
         return 8 + style_bonus + (10 if late else 0), "金币和商路型，中后期放商业中心多的城", cap
@@ -469,25 +486,24 @@ def governor_advice(sit: Situation):
         if g.can_appoint and pool:
             ranked = sorted(((*_governor_plan(sit, x.governor_type), x) for x in pool), key=lambda r: -r[0])
             sc, why, city, info = ranked[0]
-            name = GOV.get(info.governor_type, info.name)
+            name = gov_name(info)
             where = f"，放在{city.name}" if city is not None else ""
-            alt = "、".join(GOV.get(r[3].governor_type, r[3].name) for r in ranked[1:3])
+            alt = "、".join(gov_name(r[3]) for r in ranked[1:3])
             yield Finding(Priority.HIGH, "科技文化", f"总督：任命{name}{where}",
-                          f"{why}。备选：{alt}。", f"总督界面任命{name}" + (f"并指派到{city.name}。" if city else "。"))
+                          f"{why}。" + (f"备选：{alt}。" if alt else ""), f"总督界面任命{name}" + (f"并指派到{city.name}。" if city else "。"))
         elif g.appointed:
             ranked = sorted(((*_governor_plan(sit, a.governor_type), a) for a in g.appointed if a.available_promotions),
                             key=lambda r: -r[0])
             if ranked:
                 a = ranked[0][3]
-                keys = GOOD_PROMOTIONS.get(a.governor_type, ())
-                promo = next((p for p in a.available_promotions if any(k in p.name for k in keys)), a.available_promotions[0])
-                name = GOV.get(a.governor_type, a.name)
+                promo = _pick_promotion(a)
+                name = gov_name(a)
                 yield Finding(Priority.HIGH, "科技文化", f"总督：给{name}升「{promo.name}」",
                               promo.description[:80] or "", f"总督界面给{name}选「{promo.name}」。")
     for a in g.appointed:
         if a.assigned_city_id == -1:
             _, why, city, = _governor_plan(sit, a.governor_type)
-            name = GOV.get(a.governor_type, a.name)
+            name = gov_name(a)
             yield Finding(Priority.MEDIUM, "科技文化", f"{name}还没指派城市",
                           why + "。", f"指派到{city.name}。" if city is not None else "总督要放到城市里才生效。")
 
@@ -535,7 +551,7 @@ def envoy_advice(sit: Situation):
         if not cs.can_send_envoy:
             continue
         sc, notes = 10.0, []
-        typ = CS_TYPE_CN.get(cs.city_state_type, cs.city_state_type)
+        typ = CS_TYPE_CN.get(cs.city_state_type, "")
         if cs.city_state_type in want:
             sc += 12
             notes.append(f"{typ}型，合你的路线")
@@ -548,7 +564,7 @@ def envoy_advice(sit: Situation):
         need = nxt - n
         if need <= e.tokens_available:
             sc += 10 if nxt in (1, 3) else 6
-        theirs = cs.suzerain_id not in (-1, me)
+        theirs = cs.suzerain_id not in (-1, 63, me)
         if n >= 2 and not theirs:
             sc += 8
             notes.append("再派就能当宗主" if n >= 2 else "")
@@ -566,7 +582,7 @@ def envoy_advice(sit: Situation):
     tier = {1: "第 1 个使者：首都加产出", 3: "3 个使者：对应区域加产出", 6: "6 个使者：更多区域加成"}.get(nxt, "巩固宗主")
     alt = "、".join(c[1].name for c in cand[1:3])
     yield Finding(Priority.MEDIUM, "外交", f"使者：派 {min(need, e.tokens_available)} 个给 {cs.name}",
-                  f"{typ}型城邦，你已有 {cs.envoys_sent} 个；凑到 {nxt} 个拿「{tier}」。" + ("；".join(notes) + "。" if notes else "")
+                  f"{typ + '型' if typ else ''}城邦，你已有 {cs.envoys_sent} 个；凑到 {nxt} 个拿「{tier}」。" + ("；".join(notes) + "。" if notes else "")
                   + (f"备选：{alt}。" if alt else ""),
                   f"城邦界面给 {cs.name} 派使者（手上 {e.tokens_available} 个）。")
 
@@ -577,7 +593,7 @@ def envoy_advice(sit: Situation):
 def _buy_value(sit: Situation, city, item: str, st: dict) -> tuple[float, str]:
     u = item.upper()
     threatened = _threatened(sit, city)
-    garrison = (city.garrison_hp or 0) > 0
+    garrison = bool(city.garrison_unit)
     if threatened and not garrison and u.startswith("UNIT_") and any(k in u for k in MELEE_RANGED + CAVALRY) and "SCOUT" not in u:
         return 60, f"{city.name} 附近有敌军、城里没驻军"
     if threatened and u == "BUILDING_WALLS":
@@ -674,5 +690,5 @@ def boost_timing(sit: Situation):
         if turns and 1 < turns <= 4 and o.progress_pct < 60:
             word = "尤里卡" if kind == "科技" else "鼓舞"
             yield Finding(Priority.LOW, "科技文化", f"「{o.name}」{word}还没触发",
-                          f"还要 {turns} 回合；{word}条件：{o.boost_desc}。触发能省 40%（中国 50%）。",
+                          f"还要 {turns} 回合；{word}条件：{o.boost_desc}。触发能省约 40%（原版规则和中国是 50%）。",
                           f"如果几回合内能做到，可以先换研究别的，{word}触发后再回来。")

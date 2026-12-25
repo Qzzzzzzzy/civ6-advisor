@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import Situation
+from civ6_advisor.precise import is_builder
 from civ6_advisor.rules import Finding, Priority, game_phase
 from civ6_advisor.rules.rivals import rank_of, strict_fog
 
@@ -26,7 +27,7 @@ def header(sit: Situation) -> str:
             f"- 时代分 {o.era_score}（黑暗 <{o.era_dark_threshold}，黄金 ≥{o.era_golden_threshold}）"
         )
     if sit.government:
-        lines.append(f"- 政体：{sit.government.government_name}")
+        lines.append("- 政体：" + (sit.government.government_name if sit.government.government_type else "还没有（酋邦）"))
     if sit.rivals:
         n = len(sit.rivals) + 1
         sci = rank_of(o.science_yield, [r.sci for r in sit.rivals])
@@ -69,7 +70,7 @@ def resources_section(sit: Situation) -> str:
         imp = IMPROVEMENT_CN.get(r.improvement, type_name(r.improvement, sit)) if r.improvement else "无可用改良"
         state = "现在就能改" if r.can_now else f"需要先研究 {type_name(r.prereq, sit)}"
         lines.append(f"- {resource_cn(r.resource)}（{CLS_CN.get(r.cls, '')}，{describe_sit(sit, r.x, r.y)}）→ {imp}：{state}")
-    builders = sum(1 for u in sit.units if u.build_charges > 0)
+    builders = sum(1 for u in sit.units if is_builder(u))
     lines.append(f"- 建造者 {builders} 个")
     return "\n".join(lines)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import Plot
+from civ6_advisor.precise import is_builder
 from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
 
 
@@ -57,7 +58,7 @@ def _suggest_build(sit: Situation, c) -> str:
     if prof and prof.has("gold_buy"):
         return f"{prof.name}手造建筑吃亏：锤子用来出单位和区域，建筑用金币/信仰买。"
     has = {d.upper() for d in c.districts}
-    builders = sum(1 for u in sit.units if u.build_charges > 0)
+    builders = sum(1 for u in sit.units if is_builder(u))
     if phase == "开局" and len(sit.cities) <= 2:
         return "开局常见顺序：侦察兵 → 投石兵/勇士 → 开拓者。"
     if builders == 0 and c.unimproved_resources:
@@ -96,7 +97,7 @@ def growth_and_housing(sit: Situation):
                 "建粮仓/引水渠/邻近河流的农场，或者造下水道（后期）。",
                 c.city_id,
             )
-        elif c.housing and c.population >= c.housing - 1 and c.turns_to_grow <= 5:
+        elif c.housing and c.population >= c.housing - 1 and 0 < c.turns_to_grow <= 5:
             yield Finding(
                 Priority.LOW,
                 "城市",
@@ -116,7 +117,7 @@ def amenities(sit: Situation):
                 "城市",
                 f"{c.name} 宜居度为 {c.amenities}",
                 "宜居度为负会降低产出和成长，严重时会出现叛军。",
-                "改良新的奢侈品资源，建娱乐区/竞技场，或者用面包与马戏团政策。",
+                "改良还没有的奢侈品，或者拿多余的跟 AI 换；建娱乐区和竞技场；城里有驻军的话，有政策卡能加 1 点宜居度。",
                 c.city_id,
             )
 
@@ -165,6 +166,16 @@ def loyalty(sit: Situation):
             )
 
 
+def _cn(item: str) -> str:
+    from civ6_advisor.facts import IMPROVEMENT_CN
+    from civ6_advisor.names import production_cn
+
+    k = item.split("@")[0]
+    if k.startswith(("DISTRICT_", "BUILDING_")):
+        return production_cn(k)
+    return IMPROVEMENT_CN.get("IMPROVEMENT_" + k.removeprefix("IMPROVEMENT_"), "改良设施")
+
+
 @rule
 def pillaged(sit: Situation):
     for c in sit.cities:
@@ -174,7 +185,7 @@ def pillaged(sit: Situation):
                 Priority.MEDIUM,
                 "城市",
                 f"{c.name} 有被掠夺的设施",
-                "、".join(broken[:6]),
+                "、".join(_cn(b) for b in broken[:6]),
                 "区域/建筑在城市生产队列里修复，改良设施让建造者修（不耗次数）。",
                 c.city_id,
             )

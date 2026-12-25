@@ -12,6 +12,7 @@ from civ6_advisor.civs import ResolvedProfile, profile_for
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import hex_distance
 from civ6_advisor.names import resource_cn
+from civ6_advisor.precise import hostile_ids, is_builder
 from civ6_advisor.rules.base import game_phase
 
 T = "TECH_"
@@ -48,15 +49,15 @@ TAGS: dict[str, tuple[str, ...]] = {
     C + "MILITARY_TRADITION": ("军事",), C + "STATE_WORKFORCE": ("产能", "奇观"), C + "EARLY_EMPIRE": ("扩张",),
     C + "MYSTICISM": ("宗教",), C + "GAMES_RECREATION": ("宜居", "文化"), C + "POLITICAL_PHILOSOPHY": ("政体", "文化"),
     C + "DRAMA_POETRY": ("文化",), C + "MILITARY_TRAINING": ("军事",), C + "DEFENSIVE_TACTICS": ("防御",),
-    C + "RECORDED_HISTORY": ("科技", "文化"), C + "THEOLOGY": ("宗教", "政体"), C + "NAVAL_TRADITION": ("海洋",),
-    C + "FEUDALISM": ("成长", "改良"), C + "CIVIL_SERVICE": ("成长", "政体"), C + "MERCENARIES": ("军事",),
+    C + "RECORDED_HISTORY": ("科技", "文化"), C + "THEOLOGY": ("宗教",), C + "NAVAL_TRADITION": ("海洋",),
+    C + "FEUDALISM": ("成长", "改良"), C + "CIVIL_SERVICE": ("成长", "外交"), C + "MERCENARIES": ("军事",),
     C + "MEDIEVAL_FAIRES": ("经济",), C + "GUILDS": ("经济", "产能"), C + "DIVINE_RIGHT": ("宗教", "政体"),
     C + "EXPLORATION": ("海洋", "扩张", "政体"), C + "HUMANISM": ("文化", "科技"), C + "DIPLOMATIC_SERVICE": ("外交",),
-    C + "REFORMED_CHURCH": ("宗教",), C + "MERCANTILISM": ("经济",), C + "THE_ENLIGHTENMENT": ("科技", "文化"),
+    C + "REFORMED_CHURCH": ("宗教", "政体"), C + "MERCANTILISM": ("经济",), C + "THE_ENLIGHTENMENT": ("科技", "文化"),
     C + "COLONIALISM": ("扩张",), C + "CIVIL_ENGINEERING": ("产能",), C + "NATIONALISM": ("军事",),
     C + "OPERA_BALLET": ("文化",), C + "NATURAL_HISTORY": ("文化",), C + "URBANIZATION": ("成长",),
     C + "SCORCHED_EARTH": ("军事",), C + "CONSERVATION": ("文化",), C + "CAPITALISM": ("经济",),
-    C + "MASS_MEDIA": ("文化", "政体"), C + "MOBILIZATION": ("军事",), C + "IDEOLOGY": ("政体",),
+    C + "MASS_MEDIA": ("文化",), C + "MOBILIZATION": ("军事",), C + "IDEOLOGY": ("政体",),
     C + "SUFFRAGE": ("政体",), C + "TOTALITARIANISM": ("政体", "军事"), C + "CLASS_STRUGGLE": ("政体", "产能"),
     C + "CULTURAL_HERITAGE": ("文化",), C + "COLD_WAR": ("军事",), C + "PROFESSIONAL_SPORTS": ("文化", "宜居"),
     C + "RAPID_DEPLOYMENT": ("军事",), C + "SPACE_RACE": ("太空", "科技"), C + "GLOBALIZATION": ("外交",),
@@ -124,7 +125,7 @@ def _needs(sit: Situation, prof: ResolvedProfile | None) -> dict[str, tuple[floa
     phase = game_phase(sit)
 
     # 敌军压境
-    hostile = {63} | {c.player_id for c in sit.diplomacy if c.is_at_war}
+    hostile = hostile_ids(sit)
     close = any(
         t.owner_id in hostile and hex_distance(c.x, c.y, t.x, t.y) <= 4 for c in sit.cities for t in sit.threats
     )
@@ -174,7 +175,7 @@ def _resource_needs(sit: Situation, prof: ResolvedProfile | None) -> dict[str, t
     out: dict[str, tuple[float, str]] = {}
     facts = sit.facts
     if facts is not None:
-        has_builder = any(u.build_charges > 0 for u in sit.units)
+        has_builder = any(is_builder(u) for u in sit.units)
         idle_builder = has_builder and not facts.improvable_now
         groups: dict[str, list] = {}
         for r in facts.blocked:

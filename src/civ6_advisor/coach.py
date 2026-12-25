@@ -64,7 +64,7 @@ MISTAKES = {m.key: m for m in [
     Mistake("pantheon_late", "信仰够了却没选万神殿", "回合", 1.5,
             "万神殿先到先得，信仰够了就选，好的信条会被别的文明抢走。"),
     Mistake("lost_city", "丢了城市", "座", 15,
-            "城市忠诚度为负时要尽快处理（派总督、驻军、提高宜居度）；边境城市要有城墙和守军。"),
+            "城市忠诚度为负时要尽快处理（派总督、造纪念碑、提高宜居度）；边境城市要有城墙和守军。"),
 ]}
 
 
@@ -289,7 +289,7 @@ class Tracker:
                                "使者派出去才有奖励。", "打开城邦界面派出去（看上面的「使者」建议）。", tag="coach"))
         # 万神殿
         p = sit.pantheon
-        cost = 25 * mult
+        cost = sit.pantheon_cost
         can = bool(p and not p.has_pantheon and p.available_beliefs and p.faith_balance >= cost)
         if can:
             if self.data["streaks"].get("pantheon_late", 0) == 0:

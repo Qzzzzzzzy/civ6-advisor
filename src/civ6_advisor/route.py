@@ -747,7 +747,8 @@ def eta_text(sit: Situation, v: View) -> str:
         return "已经够了，下一回合就该赢了。"
     if limit and e.turn > limit:
         return f"照现在的速度，到第 {limit} 回合（最后一回合）还赢不了，要加快。"
-    s = f"照现在的速度，大约第 {e.rounded if e.turn - sit.overview.turn > 25 else e.turn} 回合赢"
+    left = e.turn - sit.overview.turn
+    s = f"照现在的速度，大约第 {e.rounded if left > 25 else e.turn} 回合赢" + (f"，还有 {left} 回合左右" if left <= 60 else "")
     return s + (f"（最后一回合是第 {limit} 回合，来得及）。" if limit and v.index >= 2 else "。")
 
 

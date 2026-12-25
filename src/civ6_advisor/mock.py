@@ -102,7 +102,7 @@ def mock_situation() -> Situation:
         ],
         available_policies=[
             lq.PolicyInfo("POLICY_URBAN_PLANNING", "城市规划", "+1 生产力", "SLOT_ECONOMIC"),
-            lq.PolicyInfo("POLICY_GOD_KING", "神王", "+1 信仰 +1 金币", "SLOT_ECONOMIC"),
+            lq.PolicyInfo("POLICY_GOD_KING", "君主崇拜", "+1 信仰 +1 金币", "SLOT_ECONOMIC"),
             lq.PolicyInfo("POLICY_CHARISMATIC_LEADER", "魅力领袖", "+2 影响力", "SLOT_DIPLOMATIC"),
             lq.PolicyInfo("POLICY_DISCIPLINE", "纪律", "对蛮族 +5", "SLOT_MILITARY"),
         ],

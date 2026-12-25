@@ -431,6 +431,17 @@ def test_ai_gets_the_route():
     assert "胜利路线：" not in full_brief(s, analyze(s))
 
 
+def test_english_leftovers_use_the_game_names():
+    """文明攻略里没译出来的英文名：按类型名换成游戏里的中文，认不出的原样留着。"""
+    try:
+        assert names.from_english("插 Manoeuvre 和 Colonisation") == "插 演习 和 殖民"
+        assert names.from_english("Retainers") == "Retainers"
+        names.use_game_names({"POLICY_RETAINERS": "侍从", "UNIT_CREE_OKIHTCITAW": "奥基奇塔", "UNIT_INCA_WARAKAQ": "投石手"})
+        assert names.from_english("Retainers，Okihtcitaw，Warak'aq，Their Finest Hour") == "侍从，奥基奇塔，投石手，Their Finest Hour"
+    finally:
+        names.use_game_names({})
+
+
 def test_names_follow_the_players_game():
     """路线、问答里写死的名字，换成玩家游戏里的叫法。"""
     try:

@@ -254,6 +254,7 @@ def use_game_names(table: dict[str, str]) -> None:
     global _swap
     GAME.clear()
     GAME.update({str(k): str(v) for k, v in table.items()})
+    _english.clear()
     _quoted.clear()
     _quoted.update({cn: GAME[t] for t, cn in (TECH_CIVIC_CN | POLICY_CN).items() if t in GAME and GAME[t] != cn})
     for tail, cn in _PROMOTION_CN.items():
@@ -270,6 +271,37 @@ def use_game_names(table: dict[str, str]) -> None:
     # 所有译名从长到短一起匹配：「长枪兵」先认出来，就不会把里面的「枪兵」换掉；游戏里的叫法也算已知，不会换两次
     words = sorted({*known, *change.values()}, key=len, reverse=True)
     _swap = re.compile("|".join(re.escape(w) for w in words if len(w) >= 2)), change
+
+
+# 文明攻略里没译出来的英文名：按类型名去游戏里找中文。拼写和类型名对不上的写在这里
+_SPELLING = {"colonisation": "colonization", "manoeuvre": "maneuver", "ancestral hall": "gov wide", "audience chamber": "gov tall",
+             "grand master's chapel": "gov faith", "moksha": "the cardinal", "liang": "the builder"}
+_LATIN = re.compile(r"[A-Z][A-Za-z'’\-]*(?: (?:of the |of |the |and )?[A-Z][A-Za-z'’\-]*)*")
+_english: dict[str, str] = {}
+
+
+def _english_names() -> dict[str, str]:
+    """类型名里的英文 → 中文：POLICY_CIVIL_PRESTIGE → civil prestige；特色单位去掉前面的文明名也认。"""
+    if not _english:
+        table = TECH_CIVIC_CN | POLICY_CN | _own_names() | GAME
+        words = {t: t.split("_")[1:] for t in table if "_" in t and not t.startswith(("PROJECT_", "GOVERNOR_PROMOTION_"))}
+        tails: dict[str, list[str]] = {}
+        for t, w in words.items():
+            for i in range(1, len(w)):
+                tails.setdefault(" ".join(w[i:]).lower(), []).append(t)
+        _english.update({k: table[v[0]] for k, v in tails.items() if len(v) == 1 and len(k) >= 4})
+        _english.update({" ".join(w).lower(): table[t] for t, w in words.items() if w})
+    return _english
+
+
+def from_english(text: str) -> str:
+    """把没译的英文名换成游戏里的中文；认不出的原样留着。"""
+    def one(m: re.Match) -> str:
+        k = m[0].lower().replace("’", "'")
+        k = _SPELLING.get(k, k)
+        return _english_names().get(k.replace("'", "").replace("-", " "), m[0])
+
+    return _LATIN.sub(one, text)
 
 
 def localize(text: str) -> str:

@@ -483,7 +483,7 @@ def _all() -> list[Playstyle]:
                       "半价修道院先知点多，冻土扩张，极光之舞。",
                       extra_core=["城建在冻土与草原交界", "万神殿极光之舞"], expand=6),
         chop_space("CIVILIZATION_SCOTLAND", "高尔夫宜居砍树飞天流",
-                   "宜居拉满拿科研生产力加成，马格努斯砍树推学院和工业区。",
+                   "宜居拉满拿科研和生产力加成，马格努斯砍树推学院和工业区。",
                    extra_core=["每座城高尔夫球场", "宜居 +5 以上狂喜"]),
         P("CIVILIZATION_SCYTHIA_HORSE", "CIVILIZATION_SCYTHIA", "双倍骑手速攻流",
           "骑手造一送二，骑射手削血、骑手占城。", "征服",

@@ -14,7 +14,7 @@ from civ6_advisor import catchup, guide, pace, route, theme
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import Situation
 from civ6_advisor.kb import get_kb
-from civ6_advisor.names import localize
+from civ6_advisor.names import from_english, localize
 from civ6_advisor.playstyles import playstyle_for, progress
 from civ6_advisor.rules import game_phase
 from civ6_advisor.victory import rivals_close, routes
@@ -136,6 +136,8 @@ class RoadPage(_Page):
             self._chooser(kind)
             return
         self.add(label(localize(v.route.win), "dim"))
+        if sit.route_auto and pace.std_turn(sit) < 80:
+            self.add(label("军师先帮你挑了这条。" + localize(route.why_this(sit, kind)), "dim"))
         eta = route.eta_text(sit, v)
         if eta:
             late = v.eta.turn is None or bool(sit.race and sit.race.last_turn and v.eta.turn > sit.race.last_turn)
@@ -192,6 +194,8 @@ class RoadPage(_Page):
         self.lay.addSpacing(3)
         for s in goals:
             self._goal(s, opened, s is nxt)
+        if now and nxt is None and goals:
+            self.add(label("这一步都做到了，照这样继续就行。", "good"), 3)
         owed = v.owed if now else []
         if owed:
             self.add(label("前面落下的，现在补也值得", "section"), 6)
@@ -453,4 +457,4 @@ class GuidePage(_Page):
                 body = doc.section(name)
                 if body:
                     self.section(name)
-                    add_body(self.lay, localize(body))
+                    add_body(self.lay, localize(from_english(body)))

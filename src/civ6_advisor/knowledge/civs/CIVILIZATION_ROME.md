@@ -20,7 +20,7 @@
 
 ## 推荐选择
 - 政体：寡头 → 君主制或商人共和国 → 法西斯 → 企业自由主义
-- 政策：阿哥革、Limitanei、马术骑士团、职业军队、Force Modernisation
+- 政策：「斯巴达教育」、Limitanei、马术骑士团、职业军队、Force Modernisation
 - 总督：马格努斯、雷娜、莫克夏
 - 万神殿：丰饶仪式、锻造之神、宗教定居点
 - 城邦：阿卡德、罕萨、Ngazargamu、沃林

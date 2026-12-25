@@ -26,7 +26,9 @@ from civ6_advisor.guard import Tick, TurnBusy, parse_tick
 from civ6_advisor.link import GameLink, GameSlow, NotInGame, Unanswered, WrongState
 from civ6_advisor.names import is_idle
 from civ6_advisor.precise import PRECISE_LUA, Precise, normalize, parse_precise
+from civ6_advisor.race import RACE_LUA, Race, parse_race
 from civ6_advisor.skips import ESSENTIAL, Skips
+from civ6_advisor.tree import TREE_LUA, Tree, parse_tree
 
 log = logging.getLogger(__name__)
 
@@ -55,13 +57,16 @@ READ_ONLY_METHODS = {
     "get_precise": "宜居度和晋升",
     "get_extras": "商路伟人交易",
     "get_hints": "游戏顾问",
+    "get_tree": "科技树",
+    "get_race": "胜利条件",
     "get_sync": "你的操作",
     "get_names": "名字",
 }
 
 TOO_SLOW = 2.5  # 哪一项两次都让游戏停这么多秒，就不值得读了
 EXPLORE_EVERY = 10  # 探索度每几回合算一次（要扫地图）
-SLOW_EVERY = 3  # 对手情报、商路伟人交易每几回合读一次
+SLOW_EVERY = 3  # 对手情报、商路伟人交易、胜利条件每几回合读一次
+TREE_EVERY = 8  # 科技树的花费换时代才变，隔久一点读
 
 
 class ReadOnlyGame:
@@ -176,6 +181,14 @@ class ReadOnlyGame:
         """游戏自带顾问的推荐。"""
         return await self._read("游戏顾问", q.HINTS_LUA, q.parse_hints)
 
+    async def get_tree(self) -> Tree:
+        """科技树和市政树：前置、花费、进度。"""
+        return await self._read("科技树", TREE_LUA, parse_tree)
+
+    async def get_race(self, turn: int = 0) -> Race:
+        """太空项目、回合上限、世界议会、旅游、别国首都。"""
+        return await self._read("胜利条件", RACE_LUA, lambda lines: parse_race(lines, turn))
+
     async def get_sync(self) -> dict[str, str]:
         """玩家做了什么的指纹，用来判断哪几项要重读。几秒问一次，不记日志。"""
         return q.parse_sync(await self.conn.quiet(q.SYNC_LUA, READ_ONLY_METHODS["get_sync"]))
@@ -239,10 +252,10 @@ class ReadOnlyGame:
             self._pantheon = st
         return self._pantheon
 
-    async def slow(self, key: str, turn: int, fetch, fresh: bool = False):
-        """变化慢的数据：隔 SLOW_EVERY 回合才读一次，中间沿用。"""
+    async def slow(self, key: str, turn: int, fetch, fresh: bool = False, every: int = SLOW_EVERY):
+        """变化慢的数据：隔几回合才读一次，中间沿用。"""
         got = self._slow.get(key)
-        if got and not fresh and 0 <= turn - got[0] < SLOW_EVERY:
+        if got and not fresh and 0 <= turn - got[0] < every:
             return got[1]
         val = await fetch()
         self._slow[key] = (turn, val)
@@ -286,6 +299,12 @@ class Situation:
     playstyle: str | None = None  # 玩家开启的流派 id（playstyles.py），None = 常规推荐
     extras: Extras | None = None  # 贸易路线、大人物、资源库存、交易（每隔几回合读一次，中间沿用）
     hints: q.Hints | None = None  # 游戏自带顾问的推荐
+    tree: Tree | None = None  # 科技树和市政树（隔几回合读一次）
+    race: Race | None = None  # 太空项目、回合上限、世界议会、旅游（隔几回合读一次）
+    route: str | None = None  # 走哪条胜利路线（route.py），None = 按文明自己的倾向
+    route_auto: bool = True  # 路线是军师挑的，不是玩家自己选的
+    history: list = field(default_factory=list)  # 这局每回合的产出（coach.Tracker 记的），算快慢和预计回合用
+    seed: str = ""  # 这一局的随机种子，同一局的存档都一样；空 = 没读到
     pantheon_cost: int = 25  # 选万神殿要多少信仰（随游戏速度变）
     free_swap: bool = False  # 本回合刚完成市政：换政策卡免费（coach.Tracker 跨回合比较得出）
     errors: list[str] = field(default_factory=list)  # 部分查询失败时记录
@@ -357,6 +376,9 @@ async def collect_situation(game: ReadOnlyGame, lite: bool = False, fresh: bool 
     """
     sit = Situation(overview=await game.get_game_overview())  # 这个失败就没法分析了，直接抛
     turn = sit.overview.turn
+    tick = getattr(game, "last_tick", None)
+    if isinstance(tick, Tick) and tick.seed != "nil":
+        sit.seed = tick.seed
     g = _Grab(game, sit)
     await g.put("cities", "get_cities", pick=lambda r: r[0])
     await g.put("units", "get_units")
@@ -375,6 +397,8 @@ async def collect_situation(game: ReadOnlyGame, lite: bool = False, fresh: bool 
     normalize(sit, await g.get("get_precise"))
     if not lite:
         await g.put("extras", "get_extras", lambda: _extras(game, sit, fresh))
+        await g.put("race", "get_race", lambda: game.slow("race", turn, lambda: game.get_race(turn), fresh))
+        await g.put("tree", "get_tree", lambda: game.slow(f"tree {sit.overview.era_name}", turn, game.get_tree, fresh, TREE_EVERY))
         await g.put("hints", "get_hints")
     await _production(g, lite)
     if not lite:

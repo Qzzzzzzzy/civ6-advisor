@@ -134,6 +134,11 @@ rows = {}
 for i = 1, 60 do rows[#rows + 1] = {ProjectType = "PROJECT_SIM_" .. i, Cost = 100, Description = "LOC_PROJECT"} end
 rows[1].ProjectType = "PROJECT_ENHANCE_DISTRICT_CAMPUS"
 rows[1].PrereqDistrict = "DISTRICT_CAMPUS"
+for i, x in ipairs({{"PROJECT_LAUNCH_EARTH_SATELLITE", "TECH_ROCKETRY", 900}, {"PROJECT_LAUNCH_MOON_LANDING", "TECH_SATELLITES", 1500},
+                    {"PROJECT_LAUNCH_MARS_BASE", "TECH_NANOTECHNOLOGY", 1800}, {"PROJECT_LAUNCH_EXOPLANET_EXPEDITION", "TECH_SMART_MATERIALS", 2100},
+                    {"PROJECT_TERRESTRIAL_LASER", "TECH_OFFWORLD_MISSION", 600}}) do
+  rows[i + 1] = {ProjectType = x[1], PrereqTech = x[2], Cost = x[3], PrereqDistrict = "DISTRICT_SPACEPORT", Description = "LOC_PROJECT"}
+end
 tableOf("Projects", "ProjectType", rows)
 
 rows = {}
@@ -313,6 +318,8 @@ local function cityObj(c)
     GetTurnsLeft = function(_, h) return h and SIM.turns(c, h) or (c.item and 5 or -1) end,
     CanProduce = function(_, h) return SIM.canProduce(c, h) end,
     GetProductionCost = function(_, h) return SIM.cost(h) end,
+    GetProjectCost = function(_, i) return GI.Projects[i].Cost end,
+    GetProjectProgress = function(_, i) return (c.projects or {})[GI.Projects[i].ProjectType] or 0 end,
     RemoveAt = function() COUNT.writes = COUNT.writes + 1 end})
   local dobjs = {}
   for _, d in ipairs(c.districts) do
@@ -339,6 +346,7 @@ local function cityObj(c)
       GetLoyalty = function() return 100 end, GetMaxLoyalty = function() return 100 end,
       GetLoyaltyPerTurn = function() return 2.0 end, GetTurnsToConversion = function() return 0 end}) end or nil,
     GetGold = function() return mk("CityGold", {GetPurchaseCost = function(_, _, h) return SIM.cost(h) * 4 end}) end,
+    GetTrade = function() return mk("CityTrade", {GetOutgoingRoutes = function() return c.routes or {} end}) end,
     GetReligion = function() return mk("CityReligion", {GetMajorityReligion = function() return -1 end}) end,
     GetCityAI = function() return mk("CityAI", {
       GetBuildRecommendations = function() return {{BuildItemHash = hashOf.BUILDING_MONUMENT, BuildItemScore = 5}, {BuildItemHash = hashOf.UNIT_SETTLER, BuildItemScore = 3}} end,
@@ -449,6 +457,7 @@ local function playerObj(p)
     GetDiplomacy = function() return mk("Diplomacy", {
       HasMet = function(_, i) return players[i] ~= nil and i < 60 end, IsAtWarWith = function(_, i) return i == 63 or p.wars[i] or false end,
       GetVisibilityOn = function() return 1 end, HasDelegationAt = function() return false end, HasEmbassyAt = function() return false end,
+      HasOpenBordersFrom = function(_, i) return i == 2 end,
       HasDefensivePact = function() return false end, IsDiplomaticActionValid = function() return true end, CanDeclareWarOn = function() return true end,
       GetAllianceType = function() return -1 end, GetAllianceLevel = function() return 1 end,
       GetGrievancesAgainst = XP2 and function() return 0 end or nil}) end,
@@ -463,6 +472,7 @@ local function playerObj(p)
     GetStats = function() return mk("Stats", {GetMilitaryStrength = function() return 120 + p.id * 10 end, GetNumTechsResearched = function() return 12 end,
       GetNumCivicsCompleted = function() return 8 end, GetScienceVictoryPoints = XP2 and function() return 0 end or nil,
       GetScienceVictoryPointsTotalNeeded = XP2 and function() return 50 end or nil, GetDiplomaticVictoryPoints = XP2 and function() return 1 end or nil,
+      GetNumProjectsAdvanced = function(_, i) return (p.projects or {})[GI.Projects[i].ProjectType] or 0 end,
       GetTourism = function() return 3 end, GetNumCitiesFollowingReligion = function() return 0 end}) end,
     GetTrade = function() return mk("Trade", {GetOutgoingRouteCapacity = function() return 2 end, GetNumOutgoingRoutes = function() return 1 end}) end,
     GetGreatPeoplePoints = function() return mk("GPP", {GetPointsTotal = function() return 40 end, GetPointsPerTurn = function() return 2 end}) end,
@@ -581,7 +591,8 @@ Locale = static("Locale", {Lookup = function(s, ...)
 end})
 Game = static("Game", {
   GetLocalPlayer = function() return 0 end, GetCurrentGameTurn = function() return TURN end, GetGameSpeedType = function() return 0 end,
-  IsVictoryEnabled = function() return true end,
+  IsVictoryEnabled = function() return true end, GetGameEndTurn = function() return 501 end,
+  GetWorldCongress = XP2 and function() return mk("Congress", {GetMeetingStatus = function() return {TurnsLeft = 12} end, IsInSession = function() return false end}) end or nil,
   GetEras = XP1 and function() return mk("Eras", {
     GetCurrentEra = function() return 1 end, GetPlayerCurrentScore = function() return 12 end, GetPlayerDarkAgeThreshold = function() return 11 end,
     GetPlayerGoldenAgeThreshold = function() return 23 end, GetPlayerNumAllowedCommemorations = function() return 1 end,

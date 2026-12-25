@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from civ6_advisor.game import Situation
-from civ6_advisor.playstyles import GOV_CN, active, progress
+from civ6_advisor.names import GOVERNOR_CN
+from civ6_advisor.playstyles import active, progress
 from civ6_advisor.rules.base import Finding, Priority, rule
 
 
 def _how(step) -> str:
     c = step.cond
     if c[0] == "governor":
-        return step.how or f"总督界面任命{GOV_CN.get(c[1], c[1])}"
+        return step.how or f"总督界面任命{GOVERNOR_CN.get(c[1], c[1])}"
     return step.how
 
 

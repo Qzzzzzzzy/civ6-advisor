@@ -45,6 +45,8 @@ QLabel#dim {{ color: {DIM}; font-size: {px(12)}; }}
 QLabel#faint {{ color: {FAINT}; font-size: {px(11)}; }}
 QLabel#section {{ color: {DIM}; font-size: {px(12)}; font-weight: bold; }}
 QLabel#good {{ color: {GOOD}; }}
+QLabel#ok {{ color: {GOOD}; font-size: {px(12)}; }}
+QLabel#hexnow {{ color: {TEXT}; font-size: {px(11)}; font-weight: bold; }}
 QLabel#warn {{ color: {WARN}; font-size: {px(12)}; }}
 QLabel#warnbig {{ color: {WARN}; font-weight: bold; }}
 QLabel#new {{ color: {GROUND}; background: {BRASS}; border-radius: 3px; padding: 0 4px; font-size: {px(10)}; font-weight: bold; }}
@@ -59,7 +61,7 @@ QPushButton#plain:hover {{ color: {TEXT}; background: {LINE}; }}
 QPushButton#plain::menu-indicator {{ image: none; width: 0; }}
 QPushButton#link {{ border: none; padding: 1px 2px; color: {BRASS}; }}
 QPushButton#link:hover {{ background: transparent; color: {TEXT}; }}
-QPushButton#tab {{ border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 5px 2px; margin-right: 14px; color: {DIM}; font-size: {px(13)}; }}
+QPushButton#tab {{ border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 5px 2px; margin-right: 12px; color: {DIM}; font-size: {px(13)}; }}
 QPushButton#tab:hover {{ background: transparent; color: {TEXT}; }}
 QPushButton#tab:checked {{ background: transparent; color: {TEXT}; border-bottom-color: {BRASS}; }}
 QPushButton#primary {{ background: {BRASS}; border-color: {BRASS}; color: {GROUND}; font-weight: bold; font-size: {px(15)}; padding: 11px; }}
@@ -72,6 +74,8 @@ QFrame#row:hover {{ background: rgba(53,80,93,0.45); }}
 QFrame#row[open="true"] {{ background: {RAISED}; }}
 QFrame#note {{ background: transparent; border: none; border-left: 3px solid {GOOD}; }}
 QFrame#panel {{ background: {RAISED}; border: none; border-radius: 6px; }}
+QFrame#goal {{ background: {RAISED}; border: none; border-radius: 5px; }}
+QFrame#goal:hover {{ background: {LINE}; }}
 
 QProgressBar {{ background: {LINE}; border: none; border-radius: 1px; max-height: 3px; min-height: 3px; }}
 QProgressBar::chunk {{ background: {SCIENCE}; border-radius: 1px; }}

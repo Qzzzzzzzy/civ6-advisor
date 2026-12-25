@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from civ6_advisor.buildings import building_score, project_score, wonder_score
-from civ6_advisor.civs import ResolvedProfile, profile_for
+from civ6_advisor.civs import ResolvedProfile, profile_of
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import hex_distance
 from civ6_advisor.names import GAME, is_idle, production_cn
@@ -89,7 +89,7 @@ class CityProd:
     building: str  # 中文名；空闲为 ""
     turns_left: int
     idle: bool
-    picks: list[Suggestion] = field(default_factory=list)  # 只有空闲城市才有：锤子该造什么
+    picks: list[Suggestion] = field(default_factory=list)  # 只有空闲城市才有：生产力该造什么
     bought: object | None = None  # 建议直接用金币买的（buy_plan 的一项）
 
 
@@ -113,7 +113,7 @@ def _has_building(city, b: str) -> bool:
 
 def empire_status(sit: Situation) -> dict:
     """全国层面：已有/在造的开拓者、建造者，目标城市数。"""
-    prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+    prof = profile_of(sit)
     queued = [c.currently_building or "" for c in sit.cities]
     return {
         "prof": prof,
@@ -186,14 +186,15 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
         add("UNIT_SETTLER", 50 + (10 if capital else 0), f"现有+在路上 {going} 座，{who}")
         from civ6_advisor.rules.rivals import city_benchmark
 
-        bench = city_benchmark(sit.overview.turn)
+        bench = city_benchmark(sit)
         if going < bench:
             add("UNIT_SETTLER", 10, f"第 {sit.overview.turn} 回合一般该有约 {bench} 座城，落后了")
         t = avail["UNIT_SETTLER"].turns if avail is not None and "UNIT_SETTLER" in avail else 0
         if t and t <= 12:
             add("UNIT_SETTLER", 6, f"只要 {t} 回合（12 回合内能出就值得造）")
         elif t and t > 15:
-            add("UNIT_SETTLER", -12, f"要 {t} 回合太慢，最好用金币买或者先长人口/产能")
+            # 首都慢一点也认了；小城花十几回合造一个开拓者，不如先让自己长起来
+            add("UNIT_SETTLER", -12 if capital else -32, f"要 {t} 回合太慢，最好用金币买，或者等人口多一点再造")
     # 建造者
     if sit.facts is not None:
         unimproved = len(sit.facts.improvable_now)  # 只算现在就能改良的（共同事实）
@@ -220,6 +221,8 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
     elif sit.overview.turn > 40 and st["army"] < want_army and avail is not None:
         gap = want_army - st["army"]
         add(best_soldier(avail), 20 + min(12, 4 * gap), f"全国只有 {st['army']} 个陆军，{n_cities} 座城至少要 {want_army} 个，兵太少容易被宣战")
+    if sit.route == "征服" and avail is not None and not threatened and sit.overview.turn > 25:
+        _war(sit, st, add, avail)
     if threatened and city.wall_max_hp == 0 and city.population >= 2:
         add("BUILDING_WALLS", 35, "附近有敌军，城里还没有城墙")
     # 侦察
@@ -238,7 +241,7 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
     if (sit.facts is not None and "CIVIC_FOREIGN_TRADE" in sit.facts.civics and st["trader_slots"] > 0
             and o.turn > 20 and not threatened and city.population >= 3):
         add("UNIT_TRADER", (26 if capital else 20) if o.turn > 60 else (24 if capital else 14),
-            f"商路还空着 {st['trader_slots']} 条：国内商路给新城送粮和生产力，还顺路修路")
+            f"商路还空着 {st['trader_slots']} 条：从新城去大城，新城多粮食和生产力；去别国多金币")
     # 粮仓
     if city.housing and city.population >= city.housing - 1 and not _has_building(city, "GRANARY"):
         add("BUILDING_GRANARY", 22, "住房快满了")
@@ -252,13 +255,13 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
             unique = next((u for u, g in UNIQUE_DISTRICT_OF.items() if g == d and avail is not None and u in avail), None)
             if prof.religion == "必需" and d == "DISTRICT_HOLY_SITE" and o.our_religion:
                 continue
-            add(unique or d, (28, 20)[i], f"{prof.name}擅长{f}")
+            add(unique or d, (28, 20)[i], prof.why(f))
     if city.population >= 3 and not prof and not any(_has_district(city, d) for d in ("DISTRICT_CAMPUS", "DISTRICT_COMMERCIAL_HUB")):
         add("DISTRICT_CAMPUS", 20, "人口够了还没有专业区")
     # 宗教：需要宗教的文明，全国还没有圣地
     if prof and prof.religion == "必需" and not o.our_religion and not any(_has_district(c, "DISTRICT_HOLY_SITE") for c in sit.cities):
         unique = next((u for u, g in UNIQUE_DISTRICT_OF.items() if g == "DISTRICT_HOLY_SITE" and avail is not None and u in avail), None)
-        add(unique or "DISTRICT_HOLY_SITE", 40, f"{prof.name}需要宗教，全国还没有圣地")
+        add(unique or "DISTRICT_HOLY_SITE", 40, ("走宗教胜利要先有圣地" if prof.route == "宗教" else f"{prof.name}需要宗教") + "，全国还没有圣地")
     _develop(sit, city, st, add, avail, prof)
     # 正在打折的专业区：现在放下就锁定低价
     if sit.extras is not None:
@@ -269,7 +272,7 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
                 add(item, 5, f"正打折 -{off}%，放下就锁价")
     # 流派：路线上的生产项加分（威胁时不加，安全第一）
     _style_prod(sit, city, add, avail, threatened)
-    # 马里/葡萄牙：建筑靠买，锤子用来出单位和区域
+    # 马里/葡萄牙：建筑靠买，生产力用来出单位和区域
     if prof and prof.has("gold_buy"):
         for s in cands.values():
             if s.item.startswith("BUILDING_"):
@@ -288,6 +291,20 @@ def suggest_for_city(sit: Situation, city, st: dict | None = None) -> list[Sugge
     for s in out:
         s.reasons = list(dict.fromkeys(s.reasons))
     return out
+
+
+SIEGE = ("UNIT_BOMBER", "UNIT_ARTILLERY", "UNIT_BOMBARD", "UNIT_TREBUCHET", "UNIT_CATAPULT", "UNIT_SIEGE_TOWER", "UNIT_BATTERING_RAM")
+
+
+def _war(sit: Situation, st: dict, add, avail: dict) -> None:
+    """走征服路线：兵和攻城单位要一直跟得上。"""
+    want = max(6, len(sit.cities) + 2)
+    if st["army"] < want:
+        add(best_soldier(avail), 26 + min(10, 2 * (want - st["army"])), f"走征服要主动出击，现在 {st['army']} 个陆军，凑到 {want} 个再开打")
+    have = sum(1 for u in sit.units if u.unit_type.upper() in SIEGE) + sum(1 for c in sit.cities if (c.currently_building or "").upper() in SIEGE)
+    best = next((s for s in SIEGE if s in avail), None)
+    if best and have < 2 and st["army"] >= 3:
+        add(best, 30 - 6 * have, "有城墙的城，没有攻城单位几乎打不动")
 
 
 # 主打路线以外，也值得补的区域：(类型, 分, 理由)
@@ -349,7 +366,7 @@ def _develop(sit: Situation, city, st: dict, add, avail, prof) -> None:
     if "DISTRICT_DIPLOMATIC_QUARTER" not in st["once"]:
         add("DISTRICT_DIPLOMATIC_QUARTER", 14 + (10 if "外交" in focus else 0), "全国只能有一个：更多使者和外交支持")
     if city.production >= top_prod * 0.8:
-        add("DISTRICT_SPACEPORT", 34 + (12 if "科技" in focus else 0), "科技胜利必须要有，放在生产力最高的城")
+        add("DISTRICT_SPACEPORT", 34 + (12 if "科技" in focus else 0), "科技胜利必须要有，放在生产力最高的城，要平地")
     # 建造者不够用：能改良的格子比现有次数多
     if sit.facts is not None and o.turn > 40 and st["builders"] + st["builders_queued"] > 0:
         charges = sum(u.build_charges for u in sit.units if is_builder(u)) + 3 * st["builders_queued"]
@@ -390,7 +407,7 @@ def _style_prod(sit: Situation, city, add, avail, threatened: bool):
 
 
 def buy_instead(sit: Situation, city, picks: list[Suggestion]) -> tuple[object | None, list[Suggestion]]:
-    """金币建议要在这座城买推荐的第一名时：返回 (购买项, 锤子该造的其余推荐)，免得又买又造。"""
+    """金币建议要在这座城买推荐的第一名时：返回 (购买项, 生产力该造的其余推荐)，免得又买又造。"""
     from civ6_advisor.rules.decisions import buy_plan
 
     b = next((b for b in buy_plan(sit) if b[2].city_id == city.city_id), None)
@@ -414,7 +431,7 @@ def _note(st: dict, item: str) -> None:
 
 
 def plan_idle(sit: Situation) -> dict[int, tuple[object | None, list[Suggestion]]]:
-    """给所有空闲城市分工：{城市 id: (建议用金币买的, 锤子该造的)}。
+    """给所有空闲城市分工：{城市 id: (建议用金币买的, 生产力该造的)}。
 
     一座一座地安排，前面的城定了，后面的就不再重复：不会五座城同时去造商人。
     """
@@ -450,6 +467,14 @@ def city_overview(sit: Situation) -> list[CityProd]:
 ADJ_CN = {"science": "科研", "culture": "文化", "faith": "信仰", "gold": "金币", "production": "生产力", "food": "食物"}
 
 
+def _terrain(desc: str) -> str:
+    """「平原 Hills 森林」→「平原丘陵，森林」。地形和地貌是游戏里的中文名，丘陵是上游加的英文标记。"""
+    base, hills, rest = desc.strip().partition(" Hills")
+    if hills and "丘陵" not in base:
+        base += "丘陵"
+    return "，".join(x for x in (*base.split(" "), *rest.split(" ")) if x)
+
+
 def district_spot_text(sit: Situation, city, item: str) -> tuple[str, list]:
     """区域最佳地块的说明和要标的格子。"""
     from civ6_advisor.geo import Plot, describe
@@ -460,7 +485,7 @@ def district_spot_text(sit: Situation, city, item: str) -> tuple[str, list]:
     best = spot[1][0]
     adj = "、".join(f"{ADJ_CN.get(k, k)} +{v}" for k, v in best.adjacency.items() if v) or "无相邻加成"
     where = describe(sit.cities, best.x, best.y)
-    text = f"最佳位置：{where}（{best.terrain_desc.replace(' Hills', '丘陵')}，{adj}）"
+    text = f"最佳位置：{where}（{_terrain(best.terrain_desc)}，{adj}）"
     if len(spot[1]) > 1:
         alt = spot[1][1]
         text += f"；次选相邻 +{alt.total_adjacency}"
@@ -470,7 +495,7 @@ def district_spot_text(sit: Situation, city, item: str) -> tuple[str, list]:
 
 def suggestion_text(picks: list[Suggestion], n: int = 3) -> str:
     if not picks:
-        return "挑一个符合当前路线的项目，别让锤子空转。"
+        return "挑一个符合当前路线的项目，别让生产力空转。"
     top = picks[0]
     s = f"推荐 {top.name}" + (f"（{top.turns} 回合）" if top.turns > 0 else "") + "：" + "；".join(top.reasons[:2])
     alts = "、".join(p.name for p in picks[1:n])

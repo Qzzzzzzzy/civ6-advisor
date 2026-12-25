@@ -1,6 +1,6 @@
 [project]
 name = "civ6-advisor"
-version = "0.3.0"
+version = "0.4.0"
 description = "文明6 实时军师：只读取游戏数据，分析局势并推荐下一步（MCP Server）"
 readme = "README.md"
 license = "MIT"

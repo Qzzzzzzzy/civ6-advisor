@@ -57,7 +57,7 @@ def run(launcher, folder: str) -> None:
             shot(w, f"{i + 3}-{name}")
         w.set_mini(True)
         yield 400
-        shot(w, "7-精简")
+        shot(w, f"{len(w.TABS) + 3}-精简")
         w.set_mini(False)
         w._quitting = True
         w.close()

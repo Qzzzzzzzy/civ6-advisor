@@ -143,9 +143,9 @@ def _attack_plan(sit: Situation) -> str:
     if ranged < 3:
         tips.append(f"远程补到 3 个左右（现在 {ranged} 个）再推进")
     if not siege and not support:
-        tips.append("没有攻城手段：先挑没城墙的城打；有城墙的要带攻城锤、攻城塔或投石车，近战打城墙只有 15% 伤害")
+        tips.append("没有攻城手段：先挑没城墙的城打；有城墙的要带攻城槌、攻城塔或投石机，近战打城墙只有 15% 伤害")
     elif support:
-        tips.append("攻城锤/塔贴着市中心，再用近战打")
+        tips.append("攻城槌/塔贴着市中心，再用近战打")
     if not tips:
         tips.append("兵种够了：先拆城墙，再把城四面围住让它不回血，最后近战进城")
     return "；".join(tips) + "。"

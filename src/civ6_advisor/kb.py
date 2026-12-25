@@ -18,7 +18,7 @@ KIND_CN = {
     "CIV": "文明", "LEADER": "领袖", "TRAIT": "能力", "UNIT": "单位", "BUILDING": "建筑", "WONDER": "奇观",
     "DISTRICT": "区域", "IMPROVEMENT": "改良设施", "RESOURCE": "资源", "TECH": "科技", "CIVIC": "市政",
     "POLICY": "政策", "GOVERNMENT": "政体", "BELIEF": "信条", "GOVERNOR": "总督", "GOV_PROMO": "总督晋升",
-    "PROJECT": "项目", "GUIDE": "攻略", "CIVGUIDE": "文明攻略",
+    "PROJECT": "项目", "GUIDE": "攻略", "CIVGUIDE": "文明攻略", "FAQ": "新手问答",
 }
 ATTR_CN = {
     "cost": "花费", "combat": "近战", "ranged": "远程", "range": "射程", "bombard": "轰炸", "moves": "移动",
@@ -174,6 +174,11 @@ class KnowledgeBase:
                       if f.name.endswith(".md") and f.name != "README.md"]
         for text in texts:
             self._parse_guide(text)
+        from civ6_advisor import guide
+
+        for a in guide.articles():  # 给新手写的入门和问答，AI 查资料时也能用
+            if a.shelf != guide.LESSONS_SHELF:
+                self._add(Entry("FAQ", "", a.title, a.text, tags=set(a.tags)))
 
     def _parse_guide(self, text: str):
         for block in re.split(r"\n(?=## )", text):
@@ -300,7 +305,7 @@ class KnowledgeBase:
         hits = self.by_name.get(key.lower())
         if hits:
             order = ("UNIT", "BUILDING", "DISTRICT", "WONDER", "IMPROVEMENT", "TECH", "CIVIC", "POLICY",
-                     "GOVERNMENT", "CIV", "LEADER", "BELIEF", "GOVERNOR", "RESOURCE", "CIVGUIDE", "GUIDE")
+                     "GOVERNMENT", "CIV", "LEADER", "BELIEF", "GOVERNOR", "RESOURCE", "CIVGUIDE", "GUIDE", "FAQ")
             return sorted(hits, key=lambda e: order.index(e.kind) if e.kind in order else 99)[0]
         res = self.search(key, k=1)
         return res[0] if res else None
@@ -356,7 +361,7 @@ class KnowledgeBase:
 
     def context_for(self, sit, budget: int = 7000) -> str:
         """当前局势最相关的资料：本文明特色、可选科技市政、空闲城市可造项目、视野内敌军、攻略段落。"""
-        from civ6_advisor.civs import profile_for
+        from civ6_advisor.civs import profile_of
         from civ6_advisor.production import city_overview
         from civ6_advisor.research import tracks
         from civ6_advisor.rules import analyze, game_phase
@@ -416,7 +421,7 @@ class KnowledgeBase:
                 put(self.render(e, 500))
         # 攻略段落：按局势打标签
         tags = {game_phase(sit)}
-        prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+        prof = profile_of(sit)
         if prof:
             tags |= set(prof.focus)
             tags |= {f + "胜利" for f in prof.focus}

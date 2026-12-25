@@ -81,7 +81,7 @@ def city_table(sit: Situation) -> str:
     from civ6_advisor.names import production_cn
     from civ6_advisor.production import is_capital
 
-    rows = ["## 城市", "| 城市 | 人口/住房 | 粮 | 锤 | 宜居 | 忠诚 | 在造 |", "|---|---|---|---|---|---|---|"]
+    rows = ["## 城市", "| 城市 | 人口/住房 | 粮 | 生产力 | 宜居 | 忠诚 | 在造 |", "|---|---|---|---|---|---|---|"]
     for c in sorted(sit.cities, key=lambda c: not is_capital(c)):
         building = production_cn(c.currently_building) or "⚠️空闲"
         if c.production_turns_left and building != "⚠️空闲":
@@ -162,8 +162,9 @@ def hints_section(sit: Situation) -> str:
 
 def full_brief(sit: Situation, findings: list[Finding]) -> str:
     from civ6_advisor.playstyles import brief_section
+    from civ6_advisor.route import brief_section as road_section
 
-    parts = [header(sit), civ_section(sit), brief_section(sit), city_table(sit), resources_section(sit),
+    parts = [header(sit), civ_section(sit), road_section(sit), brief_section(sit), city_table(sit), resources_section(sit),
              extras_section(sit), hints_section(sit), victory_section(sit), findings_block(findings)]
     parts = [p for p in parts if p]
     if sit.skipped:

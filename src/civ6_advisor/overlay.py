@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import html
 import os
 import re
 import sys
@@ -45,9 +44,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from civ6_advisor import autoask, coach, gameconfig, gamenames, llm, logsync, report, runlog, steplog, teach, theme
+from civ6_advisor import autoask, coach, gameconfig, gamenames, guide, llm, logsync, report, route, runlog, steplog, teach, theme
 from civ6_advisor.kb import ensure_game_kb, get_kb
-from civ6_advisor.civs import profile_for
 from civ6_advisor.game import READ_ONLY_METHODS, ReadOnlyGame, Situation, collect_situation, refresh_parts
 from civ6_advisor.geo import Plot
 from civ6_advisor.guard import CoreBusy, TurnBusy
@@ -57,19 +55,21 @@ from civ6_advisor.loopthread import LoopThread
 from civ6_advisor.mute import Mutes, key
 from civ6_advisor.names import localize
 from civ6_advisor.production import city_overview, empire_status
-from civ6_advisor.playstyles import playstyle_for, progress
+from civ6_advisor.pages import GuidePage, RoadPage
+from civ6_advisor.playstyles import playstyle_for
 from civ6_advisor.research import tracks
-from civ6_advisor.rules import Finding, Priority, analyze, game_phase
+from civ6_advisor.rules import Finding, Priority, analyze, game_phase, order
 from civ6_advisor.single import LinkTaken
 from civ6_advisor.skips import ESSENTIAL, Skips
-from civ6_advisor.victory import rivals_close, routes
 from civ6_advisor.widgets import (
-    AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, ProgressRow, TrackStrip, CATEGORY_CHAR, button, clear_layout,
-    hrule, label, make_icon, rounded,
+    AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, LinkRow, TrackStrip, CATEGORY_CHAR, button, clear_layout,
+    hrule, label, make_icon, rounded, scroll_page,
 )
 
 IS_WIN = sys.platform == "win32"
 MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
+if MOCK:
+    from civ6_advisor.mock import demo_tracker
 POLL_SECONDS = 3.0
 SOON_SECONDS = 1.0  # 刚轮到玩家、或者玩家刚动了手时，看得勤一点
 NEW_TURN_SETTLE = 3.0  # 轮到玩家后稳定几秒再读取
@@ -93,6 +93,7 @@ class GameWorker(QObject):
     status = Signal(str)  # 连接状态，每几秒刷新
     notice = Signal(str)  # 操作反馈，停留几秒
     skips_changed = Signal(object)  # 哪几项因为断开过而不读了
+    kb_ready = Signal()  # 从游戏里导出了资料库
 
     def __init__(self):
         super().__init__()
@@ -119,7 +120,7 @@ class GameWorker(QObject):
         self.playstyle: str | None = None  # 开启的流派 id
         self._last_sit: Situation | None = None
         self.lite = False  # 省心模式：只读最基本的数据，降低游戏崩溃风险
-        self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
+        self.tracker = demo_tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
         self.ai_on = False
         self.record: runlog.RunLog | None = None  # 这次运行的完整记录
         self._findings: list[Finding] = []
@@ -182,6 +183,11 @@ class GameWorker(QObject):
             return "开" if v else "关"
 
         out = {"AI 军师": on(self.ai_on), "省心模式": on(self.lite), "地图插旗": on(self.auto_mark), "流派": self.playstyle or "没开"}
+        s = self._last_sit
+        if s is not None and s.route:
+            out["胜利路线"] = s.route + ("（军师挑的）" if s.route_auto else "（玩家选的）")
+            out["每十回合的科技/文化/城市/人口"] = "，".join(
+                f"{h.turn}={h.sci:.0f}/{h.cul:.0f}/{h.cities}/{h.pop}" for h in s.history if h.turn % 10 == 0 or h is s.history[-1])
         try:
             path = gameconfig.find_appoptions()
             opts = gameconfig.read_options(path.read_text(encoding="utf-8", errors="replace")) if path else {}
@@ -231,7 +237,8 @@ class GameWorker(QObject):
                     progress=lambda t: self.notice.emit(f"正在建立本地资料库：{t}…（首次约 10-30 秒）")))
             self._kb_force = False
             if rebuilt:
-                self.notice.emit(f"资料库已建立：{kb.stats()}")
+                self.notice.emit("游戏资料读好了，百科里能搜单位、建筑和政策的原文了")
+            self.kb_ready.emit()
         except (TurnBusy, GameSlow):
             self._kb_checked = False  # 没导完就结束回合了：下次再来
         except CancelledError:
@@ -255,6 +262,13 @@ class GameWorker(QObject):
     def set_playstyle(self, pid):
         """开启/取消流派：用上一次读到的局势立刻重新分析，不用等下回合。"""
         self.playstyle = pid or None
+        if self._last_sit is not None:
+            self._emit(self._last_sit)
+
+    @Slot(object)
+    def set_route(self, kind):
+        """玩家选了胜利路线（None = 让军师挑）：立刻按新路线重出一遍建议。"""
+        self.tracker.set_route(kind)
         if self._last_sit is not None:
             self._emit(self._last_sit)
 
@@ -514,7 +528,7 @@ class GameWorker(QObject):
         self._last_turn = sit.overview.turn
         extra = self.tracker.observe(sit)  # 先跑：会标记"本回合免费换卡"，规则要用
         findings = analyze(sit) + extra
-        findings.sort(key=lambda f: (f.priority, f.category))
+        findings.sort(key=order)
         for f in findings:
             f.title, f.detail, f.action = localize(f.title), localize(f.detail), localize(f.action)
         self._findings = findings
@@ -573,23 +587,14 @@ HOTKEY_CLICK_THROUGH, HOTKEY_TOGGLE, HOTKEY_ASK = 1, 2, 3
 
 # ------------------------------------------------------------------ 悬浮窗
 
+TURN, ROAD, CITY, GUIDE, SET = range(5)  # 第几个标签页
+FIRST_READ = ("这个游戏在玩什么", "第一局这样开", "前 50 回合照着做")
+
 CONNECT_STEPS = (
     "用启动器打开文明6（会自动设好显示模式和 Tuner）",
     "开始或读取一局单人游戏",
     "进入地图后等十秒左右，建议会自动出现",
 )
-
-
-def scroll_page() -> tuple[QScrollArea, QVBoxLayout]:
-    area = QScrollArea()
-    area.setWidgetResizable(True)
-    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    host = QWidget()
-    lay = QVBoxLayout(host)
-    lay.setContentsMargins(0, 0, 4, 0)
-    lay.setSpacing(3)
-    area.setWidget(host)
-    return area, lay
 
 
 class Overlay(QWidget, DragMixin):
@@ -599,13 +604,14 @@ class Overlay(QWidget, DragMixin):
     request_clear_marks = Signal()
     request_rebuild_kb = Signal()
     request_playstyle = Signal(object)  # 流派 id 或 None
+    request_route = Signal(object)  # 胜利路线；None = 让军师挑
     request_want_kb = Signal(bool)
     request_lite = Signal(bool)
     request_restore_skips = Signal()
     request_save_record = Signal()
     closed = Signal()
 
-    TABS = ("本回合", "城市", "文明", "设置")
+    TABS = ("本回合", "路线", "城市", "百科", "设置")
 
     def __init__(self, quit_on_close: bool = True):
         super().__init__()
@@ -668,11 +674,13 @@ class Overlay(QWidget, DragMixin):
         self.request_clear_marks.connect(self.worker.clear_marks)
         self.request_rebuild_kb.connect(self.worker.rebuild_kb)
         self.request_playstyle.connect(self.worker.set_playstyle)
+        self.request_route.connect(self.worker.set_route)
         self.request_want_kb.connect(self.worker.set_want_kb)
         self.request_lite.connect(self.worker.set_lite)
         self.request_restore_skips.connect(self.worker.restore_skips)
         self.request_save_record.connect(self.worker.save_record)
         self.worker.skips_changed.connect(self.on_skips)
+        self.worker.kb_ready.connect(self.guide.home)
         QApplication.instance().aboutToQuit.connect(self.shutdown)  # 注销、关机时也要好好断开
         if self.ai_on:
             self.set_ai_on(True)  # 恢复上次的 AI 军师开关
@@ -767,14 +775,35 @@ class Overlay(QWidget, DragMixin):
         sl.addWidget(self.civic_card, 1)
         self.strip.hide()
         tl.addWidget(self.strip)
+        self.goal = ClickFrame("goal")  # 这局的路线走到哪了，现在差什么
+        self.goal.setToolTip("点开看整条路线")
+        self.goal.clicked.connect(lambda: self.set_tab(ROAD))
+        gl = QHBoxLayout(self.goal)
+        gl.setContentsMargins(9, 5, 8, 5)
+        gl.setSpacing(8)
+        self.goal_step = label("", "dim", wrap=False)
+        self.goal_text = ElideLabel("", "")
+        gl.addWidget(self.goal_step)
+        gl.addWidget(self.goal_text, 1)
+        gl.addWidget(label("›", "dim", wrap=False))
+        self.goal.hide()
+        tl.addWidget(self.goal)
         self.scroll, self.list_layout = scroll_page()
         tl.addWidget(self.scroll, 1)
         self.pages.addWidget(turn_page)
-        # 城市 / 文明 / 设置
+        # 路线 / 城市 / 百科 / 设置
+        self.road = RoadPage()
+        self.road.pick.connect(self._pick_route)
+        self.road.style.connect(self._toggle_playstyle)
+        self.road.read.connect(self.read)
+        self.pages.addWidget(self.road)
         area, self.city_layout = scroll_page()
         self.pages.addWidget(area)
-        area, self.civ_layout = scroll_page()
-        self.pages.addWidget(area)
+        self.guide = GuidePage(self.classroom)
+        self.guide.want_data.connect(self._read_game_data)
+        self.guide.left.connect(self._left_article)
+        self.guide.query.installEventFilter(self)
+        self.pages.addWidget(self.guide)
         area, self.set_layout = scroll_page()
         self.pages.addWidget(area)
         self._build_settings()
@@ -802,7 +831,7 @@ class Overlay(QWidget, DragMixin):
         self.set_tab(0)
         self._render_list()
         self._render_cities()
-        self._render_civ()
+        self.road.show_sit(None)
 
     def _build_mini(self) -> ClickFrame:
         bar = ClickFrame("mini")
@@ -839,12 +868,12 @@ class Overlay(QWidget, DragMixin):
             c.setChecked(act.isChecked())
             c.toggled.connect(act.setChecked)
             act.toggled.connect(c.setChecked)
-            n = label(note, "faint")
-            n.setContentsMargins(25, 0, 0, 2)
-            box = QVBoxLayout()
+            box, row = QVBoxLayout(), QHBoxLayout()
             box.setSpacing(0)
+            row.setContentsMargins(25, 0, 0, 2)
+            row.addWidget(label(note, "faint"))
             box.addWidget(c)
-            box.addWidget(n)
+            box.addLayout(row)
             lay.addLayout(box)
 
         section("显示")
@@ -968,9 +997,13 @@ class Overlay(QWidget, DragMixin):
     # ---------------- 标签页 / 字号 / 精简
 
     def set_tab(self, i: int):
+        self._came_from: int | None = None
         self.pages.setCurrentIndex(i)
         for k, b in enumerate(self.tab_btns):
             b.setChecked(k == i)
+        page = self.pages.widget(i)
+        for area in [page] if isinstance(page, QScrollArea) else page.findChildren(QScrollArea):
+            QTimer.singleShot(0, lambda lay=area.widget().layout(): (lay.invalidate(), lay.activate()))  # 第一次显示时滚动条刚占了宽度，行高要重算
 
     def set_font(self, name: str):
         self.scale_name = name
@@ -981,6 +1014,8 @@ class Overlay(QWidget, DragMixin):
         self._render_all()
         if self.mini:
             self._fit_mini()
+        else:
+            self._fit_min()
 
     def _set_alpha(self, v: int):
         self.bg_alpha = v
@@ -1000,7 +1035,7 @@ class Overlay(QWidget, DragMixin):
             self._fit_mini()
         else:
             self.setMaximumHeight(16777215)
-            self.setMinimumSize(320, 260)
+            self._fit_min()
             self.resize(getattr(self, "_full_size", QSize(420, 760)))
             self._keep_on_screen()
 
@@ -1077,7 +1112,9 @@ class Overlay(QWidget, DragMixin):
             if top:
                 self.open_key = key(top)
             self._pick_lesson()
+        self.guide.connected = not MOCK
         self._render_all()
+        self._restore_playstyle()
         if new_turn:
             self.scroll.verticalScrollBar().setValue(0)
             self._maybe_auto_ask(sit, findings)
@@ -1101,9 +1138,29 @@ class Overlay(QWidget, DragMixin):
             self.tech_card.show_track(tech)
             self.civic_card.show_track(civic)
             self.strip.setVisible(tech is not None or civic is not None)
+            self._safely(self._render_goal)
         self._render_list()
         self._render_cities()
-        self._render_civ()
+        self._safely(lambda: self.road.show_sit(sit))
+        self._safely(lambda: self.guide.show_sit(sit))
+
+    def _safely(self, draw):
+        """这几块画不出来，不能连累「本回合」的建议。"""
+        try:
+            draw()
+        except Exception as e:  # noqa: BLE001
+            steplog.note(f"界面没画出来 {type(e).__name__}: {str(e)[:160]}｜{steplog.where(e.__traceback__)}")
+
+    def _render_goal(self):
+        """「本回合」顶上一行：路线走到第几步，现在最该做什么。"""
+        v = route.view(self.sit) if self.sit.route else None
+        self.goal.setVisible(v is not None)
+        self._goal_now = ""
+        if v is None:
+            return
+        self._goal_now = localize(v.next.line if v.next else "这一步都做到了，照这样继续")
+        self.goal_step.setText(f"{v.route.kind}路线，第 {v.index + 1} 步")
+        self.goal_text.setText(self._goal_now)
 
     # ---------------- 本回合
 
@@ -1129,6 +1186,12 @@ class Overlay(QWidget, DragMixin):
         lay.addSpacing(8)
         lay.addWidget(label("已经在对局里却一直没反应？多半是 Tuner 没开：退出游戏，用启动器重新打开。还不行就导出诊断报告发给开发者。", "dim"))
         lay.addWidget(button("导出诊断报告", on=self.export_report), 0, Qt.AlignLeft)
+        lay.addSpacing(10)
+        lay.addWidget(label("第一次玩？等的时候可以先看", "section"))
+        for title in FIRST_READ:
+            row = LinkRow(title)
+            row.clicked.connect(lambda t=title: self.read(guide.find(t)))
+            lay.addWidget(row)
         lay.addStretch()
 
     def _render_list(self):
@@ -1174,11 +1237,12 @@ class Overlay(QWidget, DragMixin):
 
     def _make_row(self, f: Finding) -> AdviceRow:
         k = key(f)
-        row = AdviceRow(f, self.sit, is_open=k == self.open_key, is_new=k in self._new_keys)
+        row = AdviceRow(f, self.sit, is_open=k == self.open_key, is_new=k in self._new_keys, article=guide.about(f))
         row.clicked.connect(lambda k=k: self._toggle_row(k))
         row.locate.connect(self.request_focus.emit)
         row.done.connect(self._done)
         row.snooze.connect(self._snooze)
+        row.explain.connect(self.read)
         return row
 
     def _toggle_row(self, k: str):
@@ -1223,7 +1287,8 @@ class Overlay(QWidget, DragMixin):
             self.mini_more.setText(f"还有 {n} 件" if n else "")
         else:
             self.mini_title.setText(f"第 {self.sit.overview.turn} 回合" if self.sit else "文明6军师")
-            self.mini_text.setText("没有非做不可的事" if self.sit else "还没连上游戏，点开看怎么连")
+            goal = getattr(self, "_goal_now", "")
+            self.mini_text.setText(("没有非做不可的事" + (f"。路线：{goal}" if goal else "")) if self.sit else "还没连上游戏，点开看怎么连")
             self.mini_more.setText("")
 
     # ---------------- 城市
@@ -1233,13 +1298,14 @@ class Overlay(QWidget, DragMixin):
         clear_layout(lay)
         sit = self.sit
         if sit is None or not sit.cities:
-            self.tab_btns[1].setText("城市")
+            self.tab_btns[CITY].setText("城市")
             lay.addWidget(label("建好第一座城后，这里会列出每座城在造什么。" if sit else "连上游戏后显示。", "dim"))
             lay.addStretch()
             return
         rows = city_overview(sit)
         idle = sum(1 for r in rows if r.idle)
-        self.tab_btns[1].setText(f"城市 {idle} 座空闲" if idle else "城市")
+        self.tab_btns[CITY].setText(f"城市 {idle}" if idle else "城市")
+        self.tab_btns[CITY].setToolTip(f"{idle} 座城没在造东西" if idle else "")
         st = empire_status(sit)
 
         def cnt(have, queued, name):
@@ -1258,88 +1324,36 @@ class Overlay(QWidget, DragMixin):
             lay.addWidget(row)
         lay.addStretch()
 
-    # ---------------- 文明 / 流派
+    # ---------------- 路线 / 流派 / 百科
 
-    def _render_civ(self):
-        lay = self.civ_layout
-        clear_layout(lay)
-        sit = self.sit
-        if not sit or not sit.civ:
-            lay.addWidget(label("连上游戏后显示你这个文明的打法。", "dim"))
-            lay.addStretch()
-            return
-        c = sit.civ
-        prof = profile_for(c.civ_type, c.leader_type)
-        phase = game_phase(sit)
-        lay.addWidget(label(f"{prof.name if prof else c.civ_name}，{c.leader_name}", "h2"))
-        if prof:
-            rel = {"必需": "，要抢宗教", "不能": "，不能创立宗教", "保底": "，一定能拿到宗教"}.get(prof.religion, "")
-            lay.addWidget(label(f"适合走{'、'.join(prof.focus[:3])}{rel}；前期目标约 {prof.expand} 座城", "dim"))
-            lay.addSpacing(6)
-            lay.addWidget(label(f"{phase}重点", "section"))
-            lay.addWidget(label(prof.phase_tip(phase)))
-            if prof.leader:
-                lay.addWidget(label(prof.leader.tip, "dim"))
-        else:
-            lay.addWidget(label("攻略库还没收录这个文明，可以打开 AI 军师，让它按能力原文分析。", "dim"))
-        self._render_victory()
-        self._render_playstyle()
-        if c.abilities:
-            lay.addSpacing(8)
-            lay.addWidget(label("文明能力（游戏原文）", "section"))
-            kind = {"CIV": "文明", "LEADER": "领袖", "UNIT": "单位", "BUILDING": "建筑", "DISTRICT": "区域", "IMPROVEMENT": "改良"}
-            for a in c.abilities:
-                lay.addWidget(label(f"{a.name}<span style='color:{theme.FAINT}'>　{kind.get(a.source, '')}</span>", "strong", rich=True))
-                lay.addWidget(label(a.desc, "dim"))
-                lay.addSpacing(3)
-        lay.addStretch()
+    def read(self, article):
+        """从别的页面跳到百科里的一篇，看完点返回还回到原来那一页。"""
+        if article is not None:
+            back = self.pages.currentIndex()
+            self.guide.trail.clear()
+            self.guide.open(article)
+            self.set_tab(GUIDE)
+            self._came_from = back
 
-    def _render_victory(self):
-        rs, lay = routes(self.sit), self.civ_layout
-        if not rs:
-            return
-        lay.addSpacing(8)
-        lay.addWidget(label("胜利进度", "section"))
-        for i, r in enumerate(rs):
-            lay.addWidget(ProgressRow(r.kind, r.pct, r.state, best=i == 0 and r.pct >= 5))
-        if rs[0].pct >= 5:
-            lay.addWidget(label(f"{rs[0].kind}这条路最近：{rs[0].next}。", "dim"))
-        for name, kind, pct, _ in rivals_close(self.sit)[:3]:
-            lay.addWidget(label(f"小心：{name}的{kind}胜利到 {pct:.0f}% 了", "warn"))
+    def _left_article(self):
+        if self._came_from is not None:
+            self.set_tab(self._came_from)
 
-    def _render_playstyle(self):
-        sit, lay = self.sit, self.civ_layout
-        ps = playstyle_for(sit.civ.civ_type)
-        if not ps:
-            return
-        on = sit.playstyle == ps.id
-        # 记住上次的选择：这个文明开过流派，新连上时自动恢复
-        if not on and self._style_restore and self.settings.value(f"playstyle/{ps.civ}", False, type=bool):
+    def _pick_route(self, kind):
+        self.notify(f"之后按{kind}胜利给建议" if kind else "路线交给军师挑")
+        self.request_route.emit(kind)
+
+    def _read_game_data(self):
+        self.notify("正在从游戏里读，第一次要十几到三十秒", 30)
+        self.request_want_kb.emit(True)
+
+    def _restore_playstyle(self):
+        """这个文明上次开过流派：新连上时自动打开。"""
+        ps = playstyle_for(self.sit.civ.civ_type) if self.sit.civ else None
+        if self._style_restore and ps:
             self._style_restore = False
-            self.request_playstyle.emit(ps.id)
-        self._style_restore = False
-        lay.addSpacing(8)
-        lay.addWidget(label("推荐流派", "section"))
-        lay.addWidget(label(f"{ps.name}（目标：{ps.goal}胜利）", "strong"))
-        lay.addWidget(label(ps.pitch, "dim"))
-        if on:
-            pr = progress(ps, sit)
-            for why in pr.broken:
-                lay.addWidget(label(why, "warn"))
-            lay.addWidget(label(f"里程碑 {len(pr.done)}/{len(ps.steps)}", "dim"))
-            for s in ps.steps:
-                if s in pr.done:
-                    txt = f"<span style='color:{theme.GOOD}'>✓</span> <span style='color:{theme.FAINT}'>{html.escape(s.text)}</span>"
-                else:
-                    by = f"<span style='color:{theme.WARN if s in pr.late else theme.FAINT}'>　{'已过' if s in pr.late else '约'}第 {s.by} 回合</span>" if s.by else ""
-                    body = html.escape(s.text)
-                    txt = f"<span style='color:{theme.FAINT}'>○</span> " + (f"<b>{body}</b>" if s is pr.next else body) + by
-                lay.addWidget(label(txt, rich=True))
-            if ps.avoid:
-                lay.addWidget(label("别做：" + "；".join(ps.avoid), "dim"))
-        b = button("不按这个流派了" if on else "按这个流派给我建议", tip=ps.describe(), on=self._toggle_playstyle)
-        lay.addSpacing(2)
-        lay.addWidget(b, 0, Qt.AlignLeft)
+            if self.sit.playstyle != ps.id and self.settings.value(f"playstyle/{ps.civ}", False, type=bool):
+                self.request_playstyle.emit(ps.id)
 
     def _toggle_playstyle(self):
         sit = self.sit
@@ -1370,8 +1384,13 @@ class Overlay(QWidget, DragMixin):
         head.addWidget(label(self.lesson.title, "strong"), 1)
         head.addWidget(button("知道了", "link", on=self._dismiss_lesson), 0, Qt.AlignTop)
         ll.addLayout(head)
-        ll.addWidget(label(self.lesson.text, "dim"))
-        ll.addWidget(label(f"新手小课堂，第 {done} 课，共 {total} 课", "faint"))
+        ll.addWidget(label(localize(self.lesson.text), "dim"))
+        foot = QHBoxLayout()
+        foot.addWidget(label(f"新手小课堂，第 {done} 课，共 {total} 课", "faint"), 1)
+        full = guide.find(self.lesson.more)
+        if full:
+            foot.addWidget(button("详细看", "link", f"百科：{full.title}", lambda: self.read(full)), 0, Qt.AlignTop)
+        ll.addLayout(foot)
         return box
 
     def _dismiss_lesson(self):
@@ -1532,9 +1551,9 @@ class Overlay(QWidget, DragMixin):
     def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
 
-        if obj is self.ask_box:
+        if obj in (getattr(self, "ask_box", None), self.guide.query):
             if ev.type() == QEvent.MouseButtonPress:
-                self._enable_typing(True)
+                self._enable_typing(True, box=obj)
             elif ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
                 self._enable_typing(False)
                 return True
@@ -1542,7 +1561,10 @@ class Overlay(QWidget, DragMixin):
                 self._enable_typing(False, give_back=False)
         return super().eventFilter(obj, ev)
 
-    def _enable_typing(self, on: bool, give_back: bool = True):
+    def _enable_typing(self, on: bool, give_back: bool = True, box: QLineEdit | None = None):
+        """悬浮窗平时不抢焦点。点了输入框才把键盘要过来，打完还给游戏。"""
+        if on and box is not None:
+            self._typing_box = box
         if on == getattr(self, "_typing", False):
             return
         self._typing = on
@@ -1557,11 +1579,12 @@ class Overlay(QWidget, DragMixin):
                 _set_ex(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
                 if give_back and getattr(self, "_prev_fg", None):
                     user32.SetForegroundWindow(self._prev_fg)  # 焦点还给游戏
+        target = getattr(self, "_typing_box", self.ask_box)
         if on:
             self.activateWindow()
-            self.ask_box.setFocus()
+            target.setFocus()
         else:
-            self.ask_box.clearFocus()
+            target.clearFocus()
 
     def _submit_question(self):
         q = self.ask_box.text().strip()
@@ -1708,8 +1731,12 @@ class Overlay(QWidget, DragMixin):
         self.settings.setValue("pos", self.pos())
         self.settings.setValue("size", self._full_size if self.mini else self.size())
 
+    def _fit_min(self):
+        """字越大，窗口最窄也要跟着宽一点，不然标签和说明放不下。"""
+        self.setMinimumSize(round(330 * max(1.0, theme.scale)), 260)
+
     def _restore_geometry(self):
-        self.setMinimumSize(320, 260)
+        self._fit_min()
         pos, size, old = self.settings.value("pos"), self.settings.value("size"), self.settings.value("geometry")
         if isinstance(size, QSize) and isinstance(pos, QPoint):
             self.resize(size)

@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -55,10 +55,15 @@ class ResolvedProfile:
     leader: LeaderNote | None
     focus: tuple[str, ...]
     religion: str
+    route: str = ""  # 这局选定的胜利路线，空 = 只看文明自己的倾向
 
     @property
     def name(self) -> str:
         return self.civ.name
+
+    def why(self, focus: str) -> str:
+        """推荐理由里怎么说：是因为这局在走这条路，还是文明本来就擅长。"""
+        return f"你在走{focus}胜利" if focus == self.route else f"{self.name}擅长{focus}"
 
     @property
     def expand(self) -> int:
@@ -100,10 +105,10 @@ CIVS: dict[str, CivProfile] = {
          "后期": "科技胜利为主，信仰买科学家/工程师。"},
         religion="保底"),
     "CIVILIZATION_AUSTRALIA": P(
-        "澳大利亚", ("科技", "文化"), "魅力越高，学院/商业/圣地/剧院的加成越大；被宣战或解放城市时产能 +100%",
+        "澳大利亚", ("科技", "文化"), "魅力越高，学院/商业/圣地/剧院的加成越大；被宣战或解放城市时生产力 +100%",
         {"开局": "沿海定居，海岸城市住房 +3。",
          "前期": "专业区放在魅力高（迷人/惊艳）的地块上；多建牧场站。",
-         "中期": "被人宣战反而是机会：10 回合产能翻倍，赶奇观或出兵。",
+         "中期": "被人宣战反而是机会：10 回合生产力翻倍，赶奇观或出兵。",
          "后期": "迪格尔步兵海外作战强，可以反推；科技/文化都可走。"},
         expand=6),
     "CIVILIZATION_AZTEC": P(
@@ -157,7 +162,7 @@ CIVS: dict[str, CivProfile] = {
          "后期": "按领先方向选胜利。"},
         expand=7),
     "CIVILIZATION_EGYPT": P(
-        "埃及", ("文化", "奇观"), "河边建区域和奇观 +15% 产能；狮身人面像改良",
+        "埃及", ("文化", "奇观"), "河边建区域和奇观 +15% 生产力；狮身人面像改良",
         {"开局": "沿河定居。",
          "前期": "奇观和区域贴河建；狮身人面像早铺拿文化信仰。",
          "中期": "金字塔/大图书馆等奇观多抢，奇观就是旅游来源。",
@@ -168,7 +173,7 @@ CIVS: dict[str, CivProfile] = {
         "英国", ("科技", "征服"), "皇家海军船坞；铁和煤产量翻倍、电厂加成（世界工厂）",
         {"开局": "沿海定居，皇家海军船坞让海军移动+1。",
          "前期": "可以早期探索其他大陆，在别的大陆建城有加成。",
-         "中期": "工业时代煤铁加成大，工业区+电厂产能爆发。",
+         "中期": "工业时代煤铁加成大，工业区+电厂生产力爆发。",
          "后期": "科技胜利；红衫军在其他大陆作战加成。"},
         leaders={"LEADER_ELEANOR_ENGLAND": L("埃莉诺", "伟大作品让周围别国城市掉忠诚，可以文化吞城。", ("文化",)),
                  "LEADER_ELIZABETH": L("伊丽莎白一世", "伟大将军/海军上将点加成，商路加成，适合海洋扩张。")}),
@@ -180,8 +185,8 @@ CIVS: dict[str, CivProfile] = {
          "后期": "文化或宗教胜利。"},
         religion="必需", flags=F("improve_bonus")),
     "CIVILIZATION_FRANCE": P(
-        "法国", ("文化", "奇观"), "中世纪到工业时代奇观 +20% 产能；城堡改良；近卫军",
-        {"开局": "正常发展，保证产能。",
+        "法国", ("文化", "奇观"), "中世纪到工业时代奇观 +20% 生产力；城堡改良；近卫军",
+        {"开局": "正常发展，保证生产力。",
          "前期": "中世纪开始集中力量抢奇观。",
          "中期": "城堡（河边）提供文化/旅游；间谍活动有加成（黑王后）。",
          "后期": "文化胜利。"},
@@ -204,9 +209,9 @@ CIVS: dict[str, CivProfile] = {
     "CIVILIZATION_GERMANY": P(
         "德国", ("科技", "征服"), "每座城多一个区域上限；汉萨同盟（工业区）相邻加成强",
         {"开局": "正常扩张，城市规划好商业中心和汉萨的位置。",
-         "前期": "汉萨挨着商业中心和资源，形成产能核心。",
-         "中期": "额外区域位让每座城都能多建一个专业区，产能和科研同时起飞。",
-         "后期": "U 型潜艇+强产能，可以科技也可以征服。"},
+         "前期": "汉萨挨着商业中心和资源，形成生产力核心。",
+         "中期": "额外区域位让每座城都能多建一个专业区，生产力和科研同时起飞。",
+         "后期": "U 型潜艇+强生产力，可以科技也可以征服。"},
         leaders={"LEADER_BARBAROSSA": L("腓特烈·巴巴罗萨", "额外军事政策槽，打城邦 +7 战斗力，适合吞城邦。"),
                  "LEADER_LUDWIG": L("路德维希二世", "奇观给文化加成，适合奇观+文化。", ("文化", "科技"))}),
     "CIVILIZATION_GRAN_COLOMBIA": P(
@@ -225,7 +230,7 @@ CIVS: dict[str, CivProfile] = {
         leaders={"LEADER_PERICLES": L("伯里克利", "每个宗主国城邦 +5% 文化，多拿宗主。"),
                  "LEADER_GORGO": L("戈尔戈", "击杀单位获得文化，适合边打边发展。", ("文化", "征服"))}),
     "CIVILIZATION_HUNGARY": P(
-        "匈牙利", ("征服", "外交"), "征召城邦军队便宜并升级；河对岸建区域 +50% 产能",
+        "匈牙利", ("征服", "外交"), "征召城邦军队便宜并升级；河对岸建区域 +50% 生产力",
         {"开局": "沿河定居，区域放在河对岸。",
          "前期": "多拿城邦宗主，征召城邦部队打仗。",
          "中期": "黑军（骑兵）和征召部队一起推进。",
@@ -290,10 +295,10 @@ CIVS: dict[str, CivProfile] = {
          "后期": "征服胜利。"},
         expand=6),
     "CIVILIZATION_MALI": P(
-        "马里", ("金币", "宗教"), "沙漠城市粮食和信仰；手造建筑产能 -30%，靠金币和信仰买",
+        "马里", ("金币", "宗教"), "沙漠城市粮食和信仰；手造建筑生产力 -30%，靠金币和信仰买",
         {"开局": "沙漠/沙漠丘陵定居。",
          "前期": "苏古巴（商业中心）让购买更便宜，优先建。",
-         "中期": "锤子用来出单位和区域，建筑直接买。",
+         "中期": "生产力用来出单位和区域，建筑直接买。",
          "后期": "钱多可以走宗教或文化。"},
         flags=F("gold_buy")),
     "CIVILIZATION_MAORI": P(
@@ -325,7 +330,7 @@ CIVS: dict[str, CivProfile] = {
         "荷兰", ("科技", "文化"), "河流给学院/剧院相邻加成；圩田；港口文化炸弹",
         {"开局": "沿河沿海定居。",
          "前期": "学院区和剧院广场贴河建，港口会扩张领土。",
-         "中期": "圩田提供大量粮食产能。",
+         "中期": "圩田提供大量粮食生产力。",
          "后期": "科技或文化胜利。"}),
     "CIVILIZATION_NORWAY": P(
         "挪威", ("征服", "宗教"), "维京长船沿海突袭；狂战士；木板教堂",
@@ -389,9 +394,9 @@ CIVS: dict[str, CivProfile] = {
          "后期": "宗教或文化胜利。"},
         religion="必需", expand=6),
     "CIVILIZATION_SCOTLAND": P(
-        "苏格兰", ("科技",), "快乐城市科研和产能加成；高尔夫球场；解放战争加成",
+        "苏格兰", ("科技",), "快乐城市科研和生产力加成；高尔夫球场；解放战争加成",
         {"开局": "正常扩张。",
-         "前期": "保持城市宜居度为正，拿科研产能加成。",
+         "前期": "保持城市宜居度为正，拿科研生产力加成。",
          "中期": "高尔夫球场提供文化和宜居。",
          "后期": "科技胜利。"}),
     "CIVILIZATION_SCYTHIA": P(
@@ -441,3 +446,15 @@ def profile_for(civ_type: str | None, leader_type: str | None = None) -> Resolve
         return None
     p = CIVS.get(civ_type)
     return p.for_leader(leader_type or "") if p else None
+
+
+def profile_of(sit) -> ResolvedProfile | None:
+    """这局按什么倾向给建议：选定了胜利路线就以它为主，文明自己擅长的排在后面。"""
+    prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+    kind = getattr(sit, "route", None)
+    if prof is None or not kind:
+        return prof
+    from civ6_advisor.route import focus_for
+
+    faith = "必需" if kind == "宗教" and prof.religion == "可选" else prof.religion  # 要走宗教胜利，就得抢宗教名额
+    return replace(prof, focus=focus_for(kind, prof.focus), religion=faith, route=kind)

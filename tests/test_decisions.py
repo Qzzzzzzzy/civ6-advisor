@@ -7,7 +7,7 @@ from test_research import start_game
 
 from civ6_advisor.mock import mock_situation
 from civ6_advisor.rules import analyze
-from civ6_advisor.rules.decisions import plan_policies
+from civ6_advisor.rules.decisions import buy_plan, plan_policies
 
 
 def titles(sit):
@@ -123,10 +123,12 @@ def test_recommend_text_mentions_boost():
 
 def test_buy_one_item_per_city_and_idle_uses_next_pick():
     sit = mock_situation()
+    plan = buy_plan(sit)
+    assert plan and len({c.city_id for _, _, c, _, _ in plan}) == len(plan)
     f = find(sit, "金币：")
-    assert f and f.detail.count("北京 买") == 1
+    assert f is None or "北京 买" not in f.detail  # 空闲城市那条里已经让它买了，不再说第二遍
     idle = next(x for x in analyze(sit) if x.tag == "production")
-    assert idle.action.startswith("直接花 320 金买开拓者") and "锤子改造建造者" in idle.action
+    assert idle.action.startswith("直接花 320 金买开拓者") and "城市自己同时造建造者" in idle.action
 
 
 def test_neighbor_military_warning_uses_same_scale():

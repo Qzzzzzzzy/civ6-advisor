@@ -164,7 +164,7 @@ def test_every_font_size_renders(win):
     feed(win)
     for name in theme.SCALES:
         win.set_font(name)
-        for i in range(4):
+        for i in range(len(win.TABS)):
             win.set_tab(i)
             assert not win.grab().isNull()
             settle()

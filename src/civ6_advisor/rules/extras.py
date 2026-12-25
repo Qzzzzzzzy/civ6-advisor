@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from civ6_advisor.extras import GP_HOW, gp_cn, gp_tip
+from civ6_advisor.extras import GP_HOW, gp_cn, gp_star, gp_tip
 from civ6_advisor.game import Situation
 from civ6_advisor.names import resource_cn
 from civ6_advisor.rules.base import Finding, Priority, rule
@@ -21,9 +21,13 @@ def trade_capacity(sit: Situation):
         n = x.traders - active
         yield Finding(Priority.HIGH, "经济", f"{n} 个商人没在跑商路",
                       f"商路上限 {x.trade_capacity}，在跑 {active} 条。商人闲着什么也不产出。",
-                      "选中商人，开一条路线：新城缺粮锤就开国内路线，想要金币就开去别国/城邦的路线。")
+                      "选中商人开一条路线，收益归出发的那座城：想扶新城，就从新城去区域多的大城；想要金币，就去别国或者城邦。")
         return
+    from civ6_advisor.production import plan_idle
+
     used = active if active is not None else x.traders
+    for bought, picks in plan_idle(sit).values():  # 空闲城市那条里已经让它造或买商人了
+        queued += any(i == "UNIT_TRADER" for i in ([bought[1].item_name] if bought else []) + [p.item for p in picks[:1]])
     free = x.trade_capacity - used - queued
     if free > 0:
         yield Finding(Priority.MEDIUM, "经济", f"商路还有 {free} 个空位",
@@ -40,7 +44,7 @@ def great_people(sit: Situation):
     for g in ready[:2]:
         tip = gp_tip(g.individual)
         yield Finding(Priority.HIGH, "大人物", f"可以招募{gp_cn(g.cls)}「{g.name}」",
-                      f"点数 {g.points}/{g.cost}，已经够了。别人先攒够就会被抢走。" + (f"社区评价：{tip}。" if tip else ""),
+                      f"点数 {g.points}/{g.cost}，已经够了。别人先攒够就会被抢走。" + (f"这位的本事：{tip}。" if tip else ""),
                       "打开大人物界面（屏幕右上角）点「招募」；不想要也可以「放弃」，点数保留给下一位。")
     if ready:
         return
@@ -48,11 +52,11 @@ def great_people(sit: Situation):
     close = [g for g in x.great_people if g.cost > 0 and g.points >= 0.6 * g.cost and g.turns_left is not None]
     close.sort(key=lambda g: g.turns_left)
     # 值得抢的伟人：只差一点时提醒可以花钱赞助
-    star = [g for g in x.great_people if gp_tip(g.individual) and g.cost > 0 and g.points >= 0.5 * g.cost]
+    star = [g for g in x.great_people if gp_star(g.individual, sit.route) and g.cost > 0 and g.points >= 0.5 * g.cost]
     if star:
         g = max(star, key=lambda g: g.points / g.cost)
         yield Finding(Priority.MEDIUM, "大人物", f"值得抢：{gp_cn(g.cls)}「{g.name}」（{g.points}/{g.cost}）",
-                      f"社区评价：{gp_tip(g.individual)}。" + (f"按现在的速度约 {g.turns_left} 回合攒够。" if g.turns_left else ""),
+                      f"{gp_tip(g.individual)}。" + (f"按现在的速度约 {g.turns_left} 回合攒够。" if g.turns_left else ""),
                       "金币或信仰够的话，可以在大人物界面直接「赞助」买下，免得被别人抢走。")
         return
     if close and close[0].turns_left <= 8:

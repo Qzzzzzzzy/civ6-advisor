@@ -101,8 +101,9 @@ def test_weak_city_buys_its_library():
                   cities=[city(prod=45.0, item="UNIT_ARCHER", left=3), f"CITYBLDG|{A}|PALACE",
                           city(id=B, name="荆州", xy="26,14", prod=8.0, dist="DISTRICT_CAMPUS@27,14"), f"CITYBLDG|{B}|MONUMENT,GRANARY"],
                   overview=[lines()["overview"][0].replace("60|0|", "150|0|", 1).replace("|300.0|", "|900.0|", 1), *lines()["overview"][1:]])
-    f = find(sit, "金币：")
-    assert f and "荆州 直接买图书馆" in f.title
+    f = find(sit, "荆州 没有在生产任何东西")
+    assert f and "金买图书馆" in f.action
+    assert find(sit, "金币：") is None  # 同一件事只说一遍
 
 
 # ---------------- 政体
@@ -189,7 +190,10 @@ def test_routes_and_rivals():
     assert kinds == {"科技", "文化", "宗教"}
     f = find(sit, "蒙古的科技胜利")
     assert f and f.priority == Priority.HIGH
-    assert find(sit, "离文化胜利最近")
+    sit.route = "科技"
+    x = next(r for r in sit.extras.victory if r.id == 0)
+    x.visitors = 60
+    assert "85%" in find(sit, "离文化胜利更近").title  # 选的是科技，文化反而快赢了
 
 
 def test_unmet_civs_are_not_named():

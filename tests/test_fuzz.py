@@ -5,7 +5,7 @@ import random
 import re
 
 import pytest
-from real_format import CHAIN, can_build, city, fake_game, lines
+from real_format import CHAIN, can_build, city, fake_game, lines, race_lines, tree_lines
 
 from civ6_advisor import coach, report, teach
 from civ6_advisor.civs import CIVS
@@ -14,7 +14,9 @@ from civ6_advisor.playstyles import PLAYSTYLES
 from civ6_advisor.precise import is_builder
 from civ6_advisor.production import _has_district, _threatened, suggest_for_city
 from civ6_advisor.research import TAGS, tracks
+from civ6_advisor.route import KINDS, View, eta_text, next_keys, view
 from civ6_advisor.rules import analyze
+from civ6_advisor.tree import FALLBACK
 
 UNITS = ["UNIT_SETTLER", "UNIT_BUILDER", "UNIT_WARRIOR", "UNIT_ARCHER", "UNIT_SCOUT", "UNIT_TRADER", "UNIT_KNIGHT",
          "UNIT_CATAPULT", "UNIT_MISSIONARY", "UNIT_GREAT_PROPHET", "UNIT_GALLEY", "UNIT_SPY", "UNIT_MUSKETMAN"]
@@ -112,6 +114,10 @@ def world(r: random.Random) -> dict:
                    *(f"VIC|{i}|{'' if i == 3 else f'文明{i}'}|{r.randint(0, 50)}|{r.choice([0, 50])}|{r.randint(0, 20)}|{r.randint(0, 300)}|{r.randint(0, 200)}|{r.randint(-1, 3)}|{r.randint(-1, 3)}" for i in range(r.randint(0, 5))),
                    f"VME|0|{r.randint(0, 3)}|{r.randint(1, 5)}|{r.randint(0, 5)}"]
     d["facts"] += [f"CIVIC|CIVIC_{k}" for k in r.sample(["POLITICAL_PHILOSOPHY", "DIVINE_RIGHT", "EXPLORATION", "SUFFRAGE", "HUMANISM"], r.randint(0, 5))]
+    d["facts"] += [f"TECH|{t}" for t in FALLBACK.nodes if t.startswith("TECH_") and r.random() < turn / 300]
+    d["tree"] = r.choice([[], tree_lines(lambda t: r.random() < .3)])
+    d["race"] = r.choice([[], race_lines(r.randint(0, 4), r.randint(-1, 5), [f"{i}|{r.randint(0, 40)}|{r.randint(0, 1)}|{r.randint(0, 1)}" for i in range(1, r.randint(1, 5))],
+                                         [f"{i}|{r.randint(5, 60)}|{r.randint(5, 30)}|首都{i}" for i in range(1, r.randint(1, 4))], r.choice([0, 330, 501]))])
     return d
 
 
@@ -128,7 +134,16 @@ def test_random_world(seed):
     if r.random() < .5 and sit.civ and sit.civ.civ_type in PLAYSTYLES:
         sit.playstyle = PLAYSTYLES[sit.civ.civ_type].id
     t = coach.Tracker(None)
-    found = analyze(sit) + t.observe(sit)
+    extra = t.observe(sit)  # 路线和历史产出也是这一步放进去的
+    assert sit.route in KINDS and len(sit.history) == 1
+    if r.random() < .6:
+        sit.route = r.choice(KINDS)
+    sit.history = [sit.history[0]._replace(turn=sit.overview.turn - i, sci=max(0, sit.history[0].sci - i * r.random())) for i in range(r.randint(1, 30), -1, -1)]
+    v = view(sit)
+    assert isinstance(v, View) and v.goals
+    shown = [eta_text(sit, v), *(f"{g.line} {g.extra} {g.goal.how}" for g in v.goals + v.owed), *(f"{k.name}{k.use}{k.turns}" for k in next_keys(sit, sit.route))]
+    assert not LEAK.search("\n".join(shown).replace("None", "")), shown
+    found = analyze(sit) + extra
     t.review(sit)
     for lesson in teach.LESSONS:
         lesson.when(sit, found)

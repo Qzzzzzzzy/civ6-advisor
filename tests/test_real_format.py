@@ -9,6 +9,7 @@ from civ6_advisor import queries, report
 from civ6_advisor.game import collect_situation
 from civ6_advisor.production import _has_district, empire_status, suggest_for_city
 from civ6_advisor.rules import analyze
+from civ6_advisor.rules.decisions import buy_plan
 
 
 def collect(data=None, broken=(), **kw):
@@ -63,8 +64,7 @@ def test_prophet_and_missionary_are_not_builders():
 
 def test_city_centre_hp_is_not_a_garrison():
     sit, _ = collect()
-    f = next(f for f in analyze(sit) if f.title.startswith("金币："))
-    assert "没驻军" in f.detail
+    assert any("没驻军" in why for _, _, _, why, _ in buy_plan(sit))
 
 
 def test_enemy_city_state_counts_as_threat():

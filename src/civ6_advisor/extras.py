@@ -378,11 +378,11 @@ GP_CN = {
 }
 
 GP_HOW = {  # 点数从哪来
-    "GREAT_PERSON_CLASS_SCIENTIST": "学院和学院建筑",
+    "GREAT_PERSON_CLASS_SCIENTIST": "学院区和里面的建筑",
     "GREAT_PERSON_CLASS_ENGINEER": "工业区和工业区建筑",
     "GREAT_PERSON_CLASS_MERCHANT": "商业中心和商业建筑",
     "GREAT_PERSON_CLASS_PROPHET": "圣地和圣地建筑",
-    "GREAT_PERSON_CLASS_WRITER": "剧院广场和图书馆类建筑",
+    "GREAT_PERSON_CLASS_WRITER": "剧院广场和圆形剧场",
     "GREAT_PERSON_CLASS_ARTIST": "剧院广场的艺术博物馆",
     "GREAT_PERSON_CLASS_MUSICIAN": "剧院广场的广播中心",
     "GREAT_PERSON_CLASS_GENERAL": "军营和军营建筑",
@@ -394,22 +394,47 @@ def gp_cn(cls: str) -> str:
     return GP_CN.get(cls, cls.removeprefix("GREAT_PERSON_CLASS_").title())
 
 
-# 社区公认值得抢的伟人（knowledge/topics/great_people.md），按类型名关键字匹配
-GP_TIPS = {
-    "ROCKEFELLER": "每回合石油 + 商路金币，不少玩家认为是最强伟人",
-    "KOROLEV": "直接完成一个太空项目，科技胜利必抢",
-    "SAGAN": "后期相当于一个免费太空项目",
-    "DA_VINCI": "每个工作坊 +3 文化",
-    "WATT": "送工作坊和工厂，工厂加成",
-    "TESLA": "工厂加成更大、范围更广",
-    "HYPATIA": "送图书馆，每个图书馆 +1 科技，前期很强",
-    "QASIM": "很强的治疗光环，打仗时很关键",
-    "NELSON": "送灯塔和造船厂，海战侧翼加成强",
-    "RAJENDRA": "永久海军战斗加成，海图上很强",
-    "JAMES_YOUNG": "提前显示石油，没有石油时很有用",
+# 值得专门去抢的伟人，按类型名里的关键字匹配：（有什么用，对哪几条路线才特别值；空 = 谁都值得）
+GP_TIPS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "ROCKEFELLER": ("每回合给石油，商路金币更多，不少玩家认为是最强伟人", ()),
+    "ZHANG_QIAN": ("多一条商路", ()),
+    "MARCO_POLO": ("多一条商路，再送一个商人", ()),
+    "ADAM_SMITH": ("多一个经济政策槽", ()),
+    "DA_VINCI": ("每个工作坊 +3 文化", ()),
+    "WATT": ("送工作坊和工厂，工厂产出更多", ()),
+    "TESLA": ("工厂加成更大、范围更广", ()),
+    "HYPATIA": ("送图书馆，每个图书馆 +1 科技，前期很强", ()),
+    "NEWTON": ("送图书馆和大学，每座大学多 2 科技", ()),
+    "EINSTEIN": ("每座大学多 4 科技", ()),
+    "GALILEO": ("站在山多的地方激活，挨着几座山就给几份科技", ("科技",)),
+    "DARWIN": ("站在自然奇观旁边激活，一次给一大笔科技", ("科技",)),
+    "GODDARD": ("以后造太空项目都快 20%", ("科技",)),
+    "BRAUN": ("造太空项目快一倍", ("科技",)),
+    "KWOLEK": ("造太空项目快一倍", ("科技",)),
+    "KOROLEV": ("在宇航中心激活，给太空项目一大笔生产力", ("科技",)),
+    "SAGAN": ("在宇航中心激活，给太空项目的生产力比谁都多", ("科技",)),
+    "BREEDLOVE": ("对有商路的文明，旅游多 25%", ("文化",)),
+    "BENTZ": ("对有商路的文明，旅游多 25%", ("文化",)),
+    "LEAKEY": ("文物的旅游翻好几倍", ("文化",)),
+    "EIFFEL": ("给奇观一大笔生产力，能用两次", ("文化",)),
+    "QASIM": ("身边的兵回血很快，打仗时很关键", ("征服",)),
+    "NELSON": ("送灯塔和造船厂，海战夹击加成强", ("征服",)),
+    "RAJENDRA": ("海军永久加战斗力，海图上很强", ("征服",)),
+    "JAMES_YOUNG": ("提前显示石油，没有石油时很有用", ("征服",)),
 }
 
 
-def gp_tip(individual: str) -> str:
+def _gp(individual: str) -> tuple[str, tuple[str, ...]]:
     u = individual.upper()
-    return next((v for k, v in GP_TIPS.items() if k in u), "")
+    return next((v for k, v in GP_TIPS.items() if k in u), ("", ()))
+
+
+def gp_tip(individual: str) -> str:
+    """这位伟人好在哪；不在名单里就是空。"""
+    return _gp(individual)[0]
+
+
+def gp_star(individual: str, route: str | None = None) -> bool:
+    """值不值得专门去抢：有的伟人只对某条路线特别值。"""
+    tip, only = _gp(individual)
+    return bool(tip) and (not only or route in only)

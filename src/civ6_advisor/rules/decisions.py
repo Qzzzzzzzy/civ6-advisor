@@ -7,8 +7,9 @@ Comrade Kaine 的万神殿指南、游民星空/文明6吧的过神思路），�
 
 from __future__ import annotations
 
-from civ6_advisor.civs import profile_for
+from civ6_advisor.civs import profile_of
 from civ6_advisor.game import Situation
+from civ6_advisor.names import GOVERNOR_CN as GOV
 from civ6_advisor.names import production_cn, type_name
 
 
@@ -37,7 +38,11 @@ BARB = 63
 
 
 def _focus(sit: Situation) -> tuple[str, ...]:
-    prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+    prof = profile_of(sit)
+    if prof is None and sit.route:  # 攻略库没收录的文明，也能按选定的路线给建议
+        from civ6_advisor.route import focus_for
+
+        return focus_for(sit.route, ())
     return prof.focus if prof else ()
 
 
@@ -186,7 +191,7 @@ def _policy_score(sit: Situation, ptype: str) -> tuple[float, str]:
         suz = sum(1 for cs in (sit.envoys.city_states if sit.envoys else []) if cs.envoys_sent >= 3)
         return (6 + 4 * suz if suz else 2), "每个城邦使者 +1 金币"
     if p == "REVELATION":
-        prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+        prof = profile_of(sit)
         want = prof and prof.religion in ("必需", "保底") and not sit.overview.our_religion
         return (30 if want else 3), "伟大先知点 +2，抢宗教用"
     if p == "INSPIRATION":
@@ -331,7 +336,7 @@ def _pantheon_score(sit: Situation, btype: str) -> tuple[float, str]:
         return (10 + 4 * n if n >= 4 else 5), f"牧场 +1 文化（周围牧场资源 {n} 个）"
     if b == "GODDESS_OF_THE_HUNT":
         n = t("RES_IMPROVEMENT_CAMP")
-        return (10 + 3 * n if n >= 5 else 4), f"营地 +1 粮 +1 锤（周围营地资源 {n} 个）"
+        return (10 + 3 * n if n >= 5 else 4), f"营地 +1 粮 +1 生产力（周围营地资源 {n} 个）"
     if b in ("FIRE_GODDESS", "GODDESS_OF_FIRE"):
         n = t("FEATURE_VOLCANO", "FEATURE_GEOTHERMAL_FISSURE")
         return (8 + 5 * n if n >= 2 else 2), f"火山土/地热 +信仰（周围 {n} 处）"
@@ -343,7 +348,7 @@ def _pantheon_score(sit: Situation, btype: str) -> tuple[float, str]:
         return (8 + 3 * n if n >= 4 else 4), f"奢侈品/加成资源上的矿山 +2 信仰（周围可开矿资源 {n} 个）"
     if b == "GOD_OF_THE_SEA":
         n = t("RES_IMPROVEMENT_FISHING_BOATS")
-        return (8 + 3 * n if n >= 3 else 3), f"渔船 +1 锤（周围海洋资源 {n} 个）"
+        return (8 + 3 * n if n >= 3 else 3), f"渔船 +1 生产力（周围海洋资源 {n} 个）"
     if b == "EARTH_GODDESS":
         n = t("BREATHTAKING")
         return (8 + 3 * n if n >= 4 else 4), f"惊艳魅力地块 +2 信仰（周围惊艳地块 {n} 个）"
@@ -390,11 +395,6 @@ def pantheon_advice(sit: Situation):
 
 # ------------------------------------------------------------------ 总督
 
-GOV = {
-    "GOVERNOR_THE_RESOURCE_MANAGER": "马格努斯", "GOVERNOR_THE_EDUCATOR": "平哥拉", "GOVERNOR_THE_BUILDER": "梁",
-    "GOVERNOR_THE_AMBASSADOR": "阿玛尼", "GOVERNOR_THE_DEFENDER": "维克托", "GOVERNOR_THE_MERCHANT": "雷娜",
-    "GOVERNOR_THE_CARDINAL": "莫克夏", "GOVERNOR_IBRAHIM": "易卜拉欣",
-}
 # 升级时优先的头衔，靠前的先选：按内部类型名认，不受游戏语言影响
 GOOD_PROMOTIONS = {
     "GOVERNOR_THE_RESOURCE_MANAGER": ("EXPEDITION", "PROVISION", "SURPLUS_LOGISTICS"),
@@ -599,7 +599,7 @@ def _buy_value(sit: Situation, city, item: str, st: dict) -> tuple[float, str]:
     if threatened and u == "BUILDING_WALLS":
         return 48, "附近有敌军，城墙能挡住早期进攻"
     if u == "UNIT_SETTLER" and city.population >= 2 and _need_settlers(sit):
-        return 42, f"还要铺城（目标约 {st['target']} 座），金币买开拓者比锤子划算"
+        return 42, f"还要铺城（目标约 {st['target']} 座），金币买比自己造划算"
     if u == "UNIT_BUILDER" and st["builders"] + st["builders_queued"] == 0 and sit.facts is not None and sit.facts.improvable_now:
         return 38, f"全国没有建造者，有 {len(sit.facts.improvable_now)} 处资源等着改良"
     if u == "BUILDING_MONUMENT" and sit.overview.turn < 60 and sit.overview.culture_yield < 6:
@@ -661,8 +661,12 @@ def buy_plan(sit: Situation) -> list[tuple]:
 
 @rule
 def buy_advice(sit: Situation):
+    from civ6_advisor.production import plan_idle
+
     o = sit.overview
-    shown = buy_plan(sit)
+    told = {(cid, b[1].item_name) for cid, (b, _) in plan_idle(sit).items() if b}  # 空闲城市那条里已经说了的
+    plan = buy_plan(sit)
+    shown = [x for x in plan if (x[2].city_id, x[1].item_name) not in told]
     if shown:
         top = shown[0]
         lines = []
@@ -673,7 +677,7 @@ def buy_advice(sit: Situation):
                       f"金币：{top[2].name} 直接买{production_cn(top[1].item_name)}",
                       "；".join(lines) + f"。你有 {o.gold:.0f} 金。",
                       "城市生产界面切到金币购买。", city_id=top[2].city_id)
-    elif o.gold > 300 + 100 * len(sit.cities):
+    elif not plan and o.gold > 300 + 100 * len(sit.cities):
         yield Finding(Priority.LOW, "经济", f"囤了 {o.gold:.0f} 金币，没有急需买的",
                       "目前没有特别值得买的单位或建筑。", "可以买关键地块（资源/奇观位），或者给前线单位升级。")
 

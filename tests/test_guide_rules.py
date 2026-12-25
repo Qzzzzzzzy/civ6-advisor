@@ -54,7 +54,10 @@ def test_favor_and_difficulty():
     assert _find(s, "外交支持，可以卖")
     if s.rivals:
         s.rivals[0].diplo_vp = 16
-        assert _find(s, "外交胜利点数接近 20") and not _find(s, "外交支持，可以卖")
+        next(r for r in s.extras.victory if r.name == s.rivals[0].name).diplomatic = 16
+        assert _find(s, "外交胜利已经走到 80%") and not _find(s, "外交支持，可以卖")
+        s.extras.victory = []  # 没读到排名数据，用 civ6-mcp 的
+        assert _find(s, "外交胜利点数接近 20")
     s.overview.turn = 3
     assert _find(s, "难度：前期先求稳")
 

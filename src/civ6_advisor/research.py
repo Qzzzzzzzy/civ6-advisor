@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from civ6_advisor.civs import ResolvedProfile, profile_for
+from civ6_advisor.civs import ResolvedProfile, profile_of
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import hex_distance
 from civ6_advisor.names import resource_cn
@@ -43,6 +43,10 @@ TAGS: dict[str, tuple[str, ...]] = {
     T + "ADVANCED_FLIGHT": ("军事",), T + "ROCKETRY": ("科技", "太空"), T + "COMPUTERS": ("文化", "科技"),
     T + "PLASTICS": ("产能",), T + "SATELLITES": ("太空", "科技"), T + "NUCLEAR_FISSION": ("军事", "科技"),
     T + "NANOTECHNOLOGY": ("太空", "科技"), T + "ROBOTICS": ("太空", "军事"), T + "NUCLEAR_FUSION": ("太空", "科技"),
+    T + "REFINING": ("军事", "产能"), T + "ADVANCED_BALLISTICS": ("军事",), T + "COMBINED_ARMS": ("军事",), T + "SYNTHETIC_MATERIALS": ("军事",),
+    T + "TELECOMMUNICATIONS": ("军事",), T + "GUIDANCE_SYSTEMS": ("军事",), T + "LASERS": ("军事",), T + "COMPOSITES": ("军事",), T + "STEALTH_TECHNOLOGY": ("军事",),
+    T + "SMART_MATERIALS": ("太空", "科技"), T + "OFFWORLD_MISSION": ("太空", "科技"), T + "SEASTEADS": ("外交", "海洋"), T + "ADVANCED_AI": ("军事",),
+    T + "ADVANCED_POWER_CELLS": ("军事",), T + "CYBERNETICS": ("军事",), T + "PREDICTIVE_SYSTEMS": ("军事",),
     T + "FUTURE_TECH": ("科技", "太空"),
     # ---- 市政
     C + "CODE_OF_LAWS": ("政体",), C + "CRAFTSMANSHIP": ("产能", "改良"), C + "FOREIGN_TRADE": ("经济", "扩张"),
@@ -61,7 +65,10 @@ TAGS: dict[str, tuple[str, ...]] = {
     C + "SUFFRAGE": ("政体",), C + "TOTALITARIANISM": ("政体", "军事"), C + "CLASS_STRUGGLE": ("政体", "产能"),
     C + "CULTURAL_HERITAGE": ("文化",), C + "COLD_WAR": ("军事",), C + "PROFESSIONAL_SPORTS": ("文化", "宜居"),
     C + "RAPID_DEPLOYMENT": ("军事",), C + "SPACE_RACE": ("太空", "科技"), C + "GLOBALIZATION": ("外交",),
-    C + "SOCIAL_MEDIA": ("文化",), C + "ENVIRONMENTALISM": ("文化",),
+    C + "SOCIAL_MEDIA": ("文化",), C + "ENVIRONMENTALISM": ("文化",), C + "NUCLEAR_PROGRAM": ("军事",),
+    C + "GLOBAL_WARMING_MITIGATION": ("外交",), C + "OPTIMIZATION_IMPERATIVE": ("政体", "科技"), C + "DISTRIBUTED_SOVEREIGNTY": ("政体", "文化"),
+    C + "VENTURE_POLITICS": ("政体", "军事"), C + "INFORMATION_WARFARE": ("军事",), C + "SMART_POWER_DOCTRINE": ("军事",),
+    C + "CULTURAL_HEGEMONY": ("文化",), C + "EXODUS_IMPERATIVE": ("太空", "科技"),
 }
 
 # 文明攻略里的倾向 → 标签
@@ -138,7 +145,7 @@ def _needs(sit: Situation, prof: ResolvedProfile | None) -> dict[str, tuple[floa
     # 宗教：需要宗教的文明，名额越少、回合越晚越急
     left = (o.religions_max or 99) - o.religions_founded
     if prof and prof.religion == "必需" and not o.our_religion and left > 0:
-        add("宗教", 35, f"{prof.name}需要尽快创立宗教")
+        add("宗教", 35, "走宗教胜利要尽快创立宗教" if prof.route == "宗教" else f"{prof.name}需要尽快创立宗教")
         has_holy = any("HOLY_SITE" in d.upper() for c in sit.cities for d in (c.districts or []))
         if not has_holy and phase in ("开局", "前期"):
             pts = 40 + (15 if left <= 2 else 0)
@@ -251,7 +258,7 @@ def _style_bonus(sit: Situation) -> dict[str, tuple[float, str]]:
     return out
 
 
-def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: bool, style=None, hinted=()) -> Pick:
+def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: bool, style=None, hinted=(), road=None) -> Pick:
     tags = TAGS.get(p.type, ())
     why: list[tuple[float, str]] = []  # (加分, 理由)，最后按加分排序，最重要的理由排第一
 
@@ -268,7 +275,7 @@ def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: 
     if prof:
         for i, f in enumerate(prof.focus[:3]):
             if FOCUS_TAG.get(f) in tags:
-                add((22, 14, 8)[i], f"{prof.name}擅长{f}")
+                add((22, 14, 8)[i], prof.why(f))
                 break
     for tag in (*tags, "@" + p.type):  # "@类型名" 是只针对某一项的加分
         if tag in need:
@@ -277,6 +284,8 @@ def _score(p: Pick, prof: ResolvedProfile | None, need, res_need, eureka_first: 
         add(*res_need[p.type])
     if style and p.type in style:
         add(*style[p.type])
+    if road and p.type in road:  # 在通往路线下一个关键节点的路上
+        add(*road[p.type])
     if eureka_first and p.boost_desc and not p.boosted:
         add(8, "尤里卡条件：" + p.boost_desc)
     if p.type in hinted:
@@ -296,21 +305,26 @@ def tracks(sit: Situation) -> tuple[TrackState | None, TrackState | None]:
     st = sit.tech
     if not st:
         return None, None
-    prof = profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+    prof = profile_of(sit)
     need = _needs(sit, prof)
     res_need = _resource_needs(sit, prof)
     eureka_first = bool(prof and prof.has("eureka_first"))
     style = _style_bonus(sit)
     h_tech, h_civic = (sit.hints.techs[:3], sit.hints.civics[:3]) if sit.hints else ((), ())
+    road = {}
+    if sit.route:
+        from civ6_advisor.route import road_bonus
+
+        road = road_bonus(sit, sit.route)
 
     techs = [
         _score(Pick(t.name, t.tech_type, t.turns, t.progress_pct, t.boosted, t.boost_desc, t.unlocks),
-               prof, need, res_need, eureka_first, style, h_tech)
+               prof, need, res_need, eureka_first, style, h_tech, road)
         for t in st.available_techs
     ]
     civics = [
         _score(Pick(c.name, c.civic_type, c.turns, c.progress_pct, c.boosted, c.boost_desc, ""),
-               prof, need, res_need, eureka_first, style, h_civic)
+               prof, need, res_need, eureka_first, style, h_civic, road)
         for c in st.available_civics
     ]
 

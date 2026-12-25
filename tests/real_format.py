@@ -11,6 +11,7 @@ from civ6_advisor.game import ReadOnlyGame
 from civ6_advisor.guard import BUSY, CORE, GUARD_LUA
 from civ6_advisor.link import GameLink
 from civ6_advisor.skips import Skips
+from civ6_advisor.tree import FALLBACK
 
 GUARD_HEAD = GUARD_LUA.removesuffix("end\n")  # 后面可能还跟着忙碌标志的检查
 
@@ -22,9 +23,24 @@ def city(id=65536, name="长沙", xy="20,14", pop=8, prod=12.0, housing=12.0, am
     return CITY.format(**locals())
 
 
+def tree_lines(boosted=lambda t: False) -> list[str]:
+    """科技树查询的原始输出：用后备表的前置和花费。"""
+    return [f"NODE|{n.type}|{n.cost}|{n.cost * 4 // 10 if boosted(n.type) else 0}|{int(boosted(n.type))}|{n.era}|{','.join(n.needs)}"
+            for n in FALLBACK.nodes.values()]
+
+
+def race_lines(done=0, congress=12, visitors=("1|3|0|1",), capitals=("1|34|14|哈拉和林",), limit=501) -> list[str]:
+    """胜利条件查询的原始输出：风云变幻的四个太空项目加两种激光站。"""
+    ps = [("LAUNCH_EARTH_SATELLITE", 900, "ROCKETRY"), ("LAUNCH_MOON_LANDING", 1500, "SATELLITES"), ("LAUNCH_MARS_BASE", 1800, "NANOTECHNOLOGY"),
+          ("LAUNCH_EXOPLANET_EXPEDITION", 2100, "SMART_MATERIALS"), ("ORBITAL_LASER", 600, "OFFWORLD_MISSION"), ("TERRESTRIAL_LASER", 600, "OFFWORLD_MISSION")]
+    return [*(f"PROJECT|PROJECT_{p}|{c}|{int(i < done)}|0|TECH_{t}" for i, (p, c, t) in enumerate(ps)), "LAUNCHED|1|0", f"LIMIT|{limit}",
+            f"CONGRESS|{congress}", "TOURISM|3", *(f"VISITORS|{v}" for v in visitors), *(f"CAPITAL|{c}" for c in capitals)]
+
+
 def lines() -> dict:
     """一局 T60 左右、标准速度、风云变幻规则的原始输出。"""
     return {
+        "tree": tree_lines(), "race": race_lines(),
         "overview": [
             "60|0|中国|秦始皇|300.0|8.0|20.0|12.0|30.0|书写|法典|2|5|120|0|0|11|20.0|12.0",
             "RANK|1|蒙古|100", "EXPLORE|300|1200", "RELSLOTS|1|4", "ERA|古典时代|10|12|24", "MAXTURNS|500",
@@ -90,7 +106,7 @@ def lines() -> dict:
         "hints": ["HTECH|TECH_WRITING|50", "HBUILD|65536|BUILDING_LIBRARY"],
         "sync": ["SYNC|cities|65536:0,131073:7", "SYNC|tech|3:1"],
         "settle": ["NONE"],
-        "district": ["DPLOT|21,15|0|0|0|0|2|2|Plains Hills"],
+        "district": ["DPLOT|21,15|0|0|0|0|2|2|平原（丘陵） Hills 森林"],
     }
 
 
@@ -129,7 +145,7 @@ def can_build(prod: float, districts=(), buildings=(), extra=(), units=(), more_
 
 # 查询文本里的特征 → 对应哪组数据（顺序有意义，特征更独特的在前）
 MARKS = [("UPROMO|", "precise"), ("DEDCH", "extras"), ("TERR|", "facts"), ("csTypeMap", "city_states"),
-         ("SYNC|", "sync"), ("HSETTLE|", "hints"),
+         ("SYNC|", "sync"), ("HSETTLE|", "hints"), ("NODE|", "tree"), ("VISITORS|", "race"),
          ("MAXTURNS|", "overview"), ("CITYTILES|", "cities"), ("NO_THREATS", "threats"), ("LOCKED_TECH|", "tech"),
          ("CIVCITIES|", "diplomacy"), ("NOTIF|", "notifications"), ("RIVAL|", "rivals"), ("AVAIL|", "policies"),
          ("GOV_PROMO|", "governors"), ("UNIQ|", "identity"), ("BELIEF_CLASS_PANTHEON", "pantheon"),

@@ -8,8 +8,8 @@
 - 城市丢了（叛变或被占）。
 
 Tracker 每回合看一次局势，记录这些情况，必要时给出提醒（Finding），
-并累计成"本局复盘"。数据按局保存在 ~/.civ6-advisor/games/current.json，
-换了一局（文明不同或回合倒退）会把旧的归档。
+并累计成"本局复盘"。它还记着这局选的胜利路线、每回合的产出（算进度快慢用）。
+数据按局保存在 ~/.civ6-advisor/games/current.json，换了一局会把旧的归档；读回同一局的旧存档不算换局。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from civ6_advisor import pace, route
 from civ6_advisor.game import Situation
 from civ6_advisor.geo import Plot, hex_distance
 from civ6_advisor.rules.base import Finding, Priority
@@ -110,6 +111,7 @@ class Tracker:
             "civ": "", "leader": "", "start_turn": None, "last_turn": None, "turns_seen": 0,
             "counts": {}, "examples": {}, "chances": {}, "streaks": {}, "prev": {},
             "cities_founded": 0, "eras": [], "started_at": time.time(),
+            "seed": "", "log": [], "route": "", "route_by": "",
         }
 
     # ---------------- 存取
@@ -149,16 +151,53 @@ class Tracker:
         s[key] = s.get(key, 0) + 1 if on else 0
         return s[key]
 
+    # ---------------- 胜利路线、每回合产出
+
+    def history(self) -> list[pace.Snap]:
+        out = []
+        for row in self.data["log"]:
+            try:
+                out.append(pace.Snap(*row))
+            except TypeError:  # 别的版本存的，列数对不上
+                continue
+        return out
+
+    def route(self, sit: Situation) -> str:
+        """这局走哪条胜利路线。玩家选过就听玩家的；没选过先用推荐的，前 50 回合之后不再自己变。"""
+        d = self.data
+        if d["route_by"] != "player" and not (d["route"] and pace.std_turn(sit) > 50 and route.possible(sit, d["route"])):
+            d["route"], d["route_by"] = route.recommend(sit), "auto"
+        return d["route"]
+
+    def set_route(self, kind: str | None) -> None:
+        """玩家自己选的；None = 改回推荐的。"""
+        self.data["route"], self.data["route_by"] = kind or "", "player" if kind else ""
+        self._save()
+
     # ---------------- 每回合
 
     def observe(self, sit: Situation) -> list[Finding]:
-        """看一次局势：更新统计，返回需要额外提醒的 Finding；同一回合重复调用只返回上次的结果。"""
+        """看一次局势：更新统计，返回需要额外提醒的 Finding；同一回合重复调用只返回上次的结果。
+
+        顺便把这局的路线和历史产出放进局势里，后面的规则要用。
+        """
         turn = sit.overview.turn
         civ = sit.civ.civ_type if sit.civ else sit.overview.civ_name
         d = self.data
-        if d["last_turn"] is not None and (civ != d["civ"] or turn < d["last_turn"]):
-            self._archive()  # 换了一局
-            self.data = d = self._fresh()
+        if d["last_turn"] is not None:
+            same = civ == d["civ"] and (sit.seed == d["seed"] if sit.seed and d["seed"] else turn >= d["last_turn"])
+            if not same:
+                self._archive()  # 换了一局
+                self.data = d = self._fresh()
+            elif turn < d["last_turn"]:  # 读了同一局的旧存档：后来发生的不算
+                d["log"] = [r for r in d["log"] if r[0] < turn]
+                d["eras"] = [e for e in d["eras"] if e["turn"] <= turn]
+                d["streaks"], d["prev"], d["last_turn"] = {}, {}, None
+        d["seed"] = sit.seed or d["seed"]
+        if not d["log"] or d["log"][-1][0] < turn:
+            d["log"].append(list(pace.snap(sit)))
+        sit.route, sit.history = self.route(sit), self.history()
+        sit.route_auto = self.data["route_by"] != "player"
         if d["last_turn"] == turn:
             sit.free_swap = bool(d["prev"].get("free_swap"))
             return [f for f in self._findings if f.still is None or f.still(sit)]  # 这回合里已经处理掉的不再提
@@ -328,6 +367,38 @@ class Tracker:
 
     # ---------------- 复盘
 
+    def last_game(self) -> list[pace.Snap]:
+        """上一局的产出记录，玩了三十回合以上的才算。"""
+        if not self.path or not self.path.parent.is_dir():
+            return []
+        old = sorted((p for p in self.path.parent.glob("*.json") if p != self.path), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in old[:5]:
+            try:
+                rows = [pace.Snap(*r) for r in json.loads(p.read_text(encoding="utf-8")).get("log", [])]
+            except (OSError, ValueError, TypeError):
+                continue
+            if len(rows) >= 30:
+                return rows
+        return []
+
+    def _rhythm(self, sit: Situation) -> list[str]:
+        """每 25 回合的科技、文化、城市数，和参考线、上一局比。"""
+        hist, prev, k, out = self.history(), self.last_game(), pace.speed(sit), []
+
+        def near(rows, t):
+            s = min(rows, key=lambda s: abs(s.turn - t), default=None)
+            return s if s is not None and abs(s.turn - t) <= 2 else None
+
+        for c in range(25, 500, 25):
+            s = near(hist, round(c * k))
+            if s is None:
+                continue
+            row = (f"· 第 {s.turn} 回合：科技 {s.sci:.0f}（一般 {pace.line('sci', c):.0f}），文化 {s.cul:.0f}（一般 {pace.line('cul', c):.0f}），"
+                   f"{s.cities} 座城（一般 {pace.line('cities', c):.0f}）")
+            p = near(prev, round(c * k))
+            out.append(row + (f"；上一局这时候是 {p.sci:.0f}、{p.cul:.0f}、{p.cities}" if p else ""))
+        return out
+
     def review(self, sit: Situation | None = None) -> str:
         d = self.data
         if not d.get("turns_seen"):
@@ -352,7 +423,7 @@ class Tracker:
         if ch.get("free_swap"):
             missed = counts.get("missed_swap", 0)
             good.append(f"免费换卡机会 {ch['free_swap']} 次，错过 {missed:.0f} 次" + ("，很好" if not missed else ""))
-        if ch.get("pantheon") and not counts.get("pantheon_late"):
+        if ch.get("pantheon") and not counts.get("pantheon_late") and sit is not None and sit.pantheon and sit.pantheon.has_pantheon:
             good.append("信仰一够就选了万神殿")
         if d["turns_seen"] >= 10 and not counts.get("idle_builder"):
             good.append("建造者一直在干活")
@@ -362,10 +433,15 @@ class Tracker:
             good.append(f"这期间新建/获得 {d['cities_founded']} 座城")
         if sit is not None:
             good.append(f"现在 {len(sit.cities)} 座城，总人口 {sit.overview.total_population}")
+            if sit.route:
+                v = route.view(sit)
+                good.append(f"{v.route.kind}路线走到{v.step}「{v.stage.name}」")
         if good:
             lines.append("做得不错 / 现状：")
             lines += [f"· {g}" for g in good]
             lines.append("")
+        if sit is not None and (rows := self._rhythm(sit)):
+            lines += ["这局的节奏：", *rows, ""]
         if len(d["eras"]) > 1:
             lines.append("时代：" + " → ".join(f"{e['era']}(第{e['turn']}回合)" for e in d["eras"]))
             lines.append("")

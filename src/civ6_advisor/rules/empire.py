@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from civ6_advisor.game import Situation
-from civ6_advisor.civs import ResolvedProfile, profile_for
+from civ6_advisor.civs import ResolvedProfile, profile_of
 from civ6_advisor.geo import Plot, describe_sit, hex_distance
 from civ6_advisor.names import resource_cn
 from civ6_advisor.precise import is_builder
@@ -11,7 +11,7 @@ from civ6_advisor.rules.base import Finding, Priority, game_phase, rule
 
 
 def profile(sit: Situation) -> ResolvedProfile | None:
-    return profile_for(sit.civ.civ_type, sit.civ.leader_type) if sit.civ else None
+    return profile_of(sit)
 
 
 def _resource_plot(r: str) -> Plot | None:
@@ -180,13 +180,15 @@ def religion(sit: Situation):
     if o.our_religion or not o.religions_max or need in ("保底", "不能"):
         return
     left = o.religions_max - o.religions_founded
+    chosen = prof is not None and prof.route == "宗教"  # 是玩家要走宗教胜利，还是这个文明离不开宗教
+    who = "走宗教胜利" if chosen else prof.name if prof else ""
     if left <= 0:
         if need == "必需":
             yield Finding(
                 Priority.HIGH,
                 "宗教",
-                f"宗教名额已满，{prof.name}没能创立宗教",
-                "这个文明的核心玩法依赖宗教，需要调整路线。",
+                "宗教名额已满，没能创立宗教",
+                "没有自己的宗教就走不了宗教胜利，要换一条路线。" if chosen else f"{prof.name}的核心玩法依赖宗教，需要调整路线。",
                 f"改走{'/'.join(f for f in prof.focus if f != '宗教') or '其他'}路线，或者靠征服拿下别人的圣城。",
             )
         return
@@ -195,11 +197,11 @@ def religion(sit: Situation):
         yield Finding(
             Priority.HIGH if left <= 2 else Priority.MEDIUM,
             "宗教",
-            f"{prof.name}要尽快创立宗教（还剩 {left} 个名额）",
-            f"已创立 {o.religions_founded}/{o.religions_max}，信仰值 {o.faith:.0f}。宗教是{prof.name}的核心。",
+            f"{who}要尽快创立宗教（还剩 {left} 个名额）",
+            f"已创立 {o.religions_founded}/{o.religions_max}，信仰值 {o.faith:.0f}。" + ("名额没了就再也创不了。" if chosen else f"宗教是{prof.name}的核心。"),
             "优先建圣地，用占星术/万神殿相关政策攒伟大先知点。",
         )
-    elif left == 1 and phase in ("开局", "前期"):
+    elif left == 1 and phase in ("开局", "前期") and not sit.route:  # 选了别的路线就不用再惦记宗教
         yield Finding(
             Priority.MEDIUM,
             "宗教",
@@ -263,7 +265,7 @@ def builders_and_resources(sit: Situation):
         yield Finding(
             Priority.MEDIUM, "单位", "建造者暂时没有资源可以改良",
             f"领土内的资源都还缺科技：{_blocked_text(sit, blocked)}。",
-            _next_improve_tech(sit, blocked) + "等科技期间建造者别闲着：" + (work or "在淡水/平原上种农场，或者砍树换产能加速生产。"),
+            _next_improve_tech(sit, blocked) + "等科技期间建造者别闲着：" + (work or "在淡水/平原上种农场，或者砍树换生产力加速生产。"),
             plots=spots or [Plot(r.x, r.y, "improve", resource_cn(r.resource)) for r in blocked[:6]],
         )
     elif builders:
@@ -350,7 +352,7 @@ def settlers(sit: Situation):
                 extra.append(f"旁边别国人口多，忠诚压力约 {c.loyalty_pressure:.0f}，容易叛变")
             if (c.x, c.y) in hinted:
                 extra.append("游戏自带顾问也推荐")
-            lines.append(f"{i}号：{describe_sit(sit, c.x, c.y)}（{water}，粮{c.total_food} 锤{c.total_prod}"
+            lines.append(f"{i}号：{describe_sit(sit, c.x, c.y)}（{water}，粮 {c.total_food} 生产力 {c.total_prod}"
                          + (("，" + "、".join(extra)) if extra else "") + "）")
             plots.append(Plot(c.x, c.y, "settle", f"{i}号城址"))
         action = "推荐城址 " + "；".join(lines) + "。点「看位置」把镜头移过去。"
@@ -382,8 +384,10 @@ def expansion(sit: Situation):
     prof = profile(sit)
     target = prof.expand if prof else 5
     queued = [c.name for c in sit.cities if (c.currently_building or "").upper() == "UNIT_SETTLER"]
-    if queued:
-        return  # 已经有城市在出开拓者
+    from civ6_advisor.production import plan_idle
+
+    if queued or any((b and b[1].item_name == "UNIT_SETTLER") or (p and p[0].item == "UNIT_SETTLER") for b, p in plan_idle(sit).values()):
+        return  # 已经有城市在出开拓者，或者空闲城市那条里已经让它造了
     if phase in ("开局", "前期") and n < target - 1 and (phase == "前期" or sit.overview.turn >= 15):
         who = f"{prof.name}前期目标约 {target} 座城" if prof else f"前期目标约 {target} 座城"
         yield Finding(
@@ -391,7 +395,7 @@ def expansion(sit: Situation):
             "城市",
             f"只有 {n} 座城市，扩张偏慢",
             f"前期城市数量是最重要的增长来源，{who}。",
-            "目前没有城市在出开拓者。首都或产能高、人口 2 以上的城市再出一个。",
+            "目前没有城市在出开拓者。首都或生产力高、人口 2 以上的城市再出一个。",
         )
 
 

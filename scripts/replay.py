@@ -76,6 +76,8 @@ async def replay(text: str) -> tuple[Situation, list[Finding], list[str]]:
     sit = await collect_situation(ReadOnlyGame(conn=conn, skips=skips), lite=info.get("省心模式") == "开")
     style = info.get("流派", "没开")
     sit.playstyle = None if style == "没开" else style
+    road = info.get("胜利路线", "")
+    sit.route, sit.route_auto = road[:2] or None, "玩家选的" not in road
     return sit, analyze(sit), conn.missing
 
 

@@ -96,7 +96,7 @@ DISTRICTS = {
     "CITY_CENTER": "市中心", "CAMPUS": "学院区", "THEATER": "剧院广场", "HOLY_SITE": "圣地",
     "COMMERCIAL_HUB": "商业中心", "HARBOR": "港口", "INDUSTRIAL_ZONE": "工业区", "ENCAMPMENT": "军营",
     "ENTERTAINMENT_COMPLEX": "娱乐中心", "WATER_ENTERTAINMENT_COMPLEX": "水上乐园", "AQUEDUCT": "引水渠",
-    "NEIGHBORHOOD": "社区", "SPACEPORT": "太空港", "GOVERNMENT": "市政广场", "DIPLOMATIC_QUARTER": "外交区",
+    "NEIGHBORHOOD": "社区", "SPACEPORT": "宇航中心", "GOVERNMENT": "市政广场", "DIPLOMATIC_QUARTER": "外交区",
     "DAM": "水坝", "CANAL": "运河", "AERODROME": "航空港", "PRESERVE": "保护区",
 }
 
@@ -128,25 +128,74 @@ def is_idle(item: str | None) -> bool:
     return not item or item.lower() in ("nothing", "none")
 
 
-# 没导出游戏资料库时的兜底中文名（远古到中世纪常用的）
-TECH_CIVIC_CN = {
-    "TECH_POTTERY": "制陶术", "TECH_ANIMAL_HUSBANDRY": "畜牧业", "TECH_MINING": "采矿业", "TECH_SAILING": "航海术",
-    "TECH_ASTROLOGY": "占星术", "TECH_IRRIGATION": "灌溉", "TECH_WRITING": "书写", "TECH_ARCHERY": "弓术",
-    "TECH_MASONRY": "石工术", "TECH_BRONZE_WORKING": "青铜器", "TECH_THE_WHEEL": "轮子", "TECH_CURRENCY": "货币",
-    "TECH_CELESTIAL_NAVIGATION": "天文导航", "TECH_HORSEBACK_RIDING": "骑马术", "TECH_IRON_WORKING": "铁器加工",
-    "TECH_SHIPBUILDING": "造船术", "TECH_MATHEMATICS": "数学", "TECH_CONSTRUCTION": "建造", "TECH_ENGINEERING": "工程学",
-    "TECH_APPRENTICESHIP": "学徒", "TECH_MACHINERY": "机械", "TECH_EDUCATION": "教育", "TECH_STIRRUPS": "马镫",
-    "TECH_MILITARY_TACTICS": "军事战术", "TECH_MILITARY_ENGINEERING": "军事工程", "TECH_CASTLES": "城堡",
-    "TECH_CARTOGRAPHY": "制图学", "TECH_GUNPOWDER": "火药", "TECH_ROCKETRY": "火箭学",
-    "CIVIC_CODE_OF_LAWS": "法典", "CIVIC_CRAFTSMANSHIP": "工匠技艺", "CIVIC_FOREIGN_TRADE": "对外贸易",
-    "CIVIC_MILITARY_TRADITION": "军事传统", "CIVIC_STATE_WORKFORCE": "国家劳动力", "CIVIC_EARLY_EMPIRE": "早期帝国",
-    "CIVIC_MYSTICISM": "神秘主义", "CIVIC_GAMES_RECREATION": "游戏与娱乐", "CIVIC_POLITICAL_PHILOSOPHY": "政治哲学",
-    "CIVIC_DRAMA_POETRY": "戏剧与诗歌", "CIVIC_MILITARY_TRAINING": "军事训练", "CIVIC_DEFENSIVE_TACTICS": "防御战术",
-    "CIVIC_RECORDED_HISTORY": "有记载的历史", "CIVIC_THEOLOGY": "神学", "CIVIC_NAVAL_TRADITION": "航海传统",
-    "CIVIC_FEUDALISM": "封建主义", "CIVIC_CIVIL_SERVICE": "文官制度", "CIVIC_MERCENARIES": "雇佣兵",
-    "CIVIC_HUMANISM": "人文主义", "CIVIC_MERCANTILISM": "重商主义", "CIVIC_NATURAL_HISTORY": "自然历史",
-    "CIVIC_NATIONALISM": "民族主义", "CIVIC_CONSERVATION": "自然保护", "CIVIC_CULTURAL_HERITAGE": "文化遗产",
+# 还没从游戏里读到名字时用的译名；读到以后以游戏里的叫法为准
+TECH_CIVIC_CN = {f"TECH_{k}": v for k, v in {
+    "POTTERY": "制陶术", "ANIMAL_HUSBANDRY": "畜牧业", "MINING": "采矿业", "SAILING": "航海术", "ASTROLOGY": "占星术", "IRRIGATION": "灌溉",
+    "WRITING": "书写", "ARCHERY": "弓术", "MASONRY": "石工术", "BRONZE_WORKING": "青铜器", "THE_WHEEL": "轮子", "CURRENCY": "货币",
+    "CELESTIAL_NAVIGATION": "天文导航", "HORSEBACK_RIDING": "骑马术", "IRON_WORKING": "铁器加工", "SHIPBUILDING": "造船术",
+    "MATHEMATICS": "数学", "CONSTRUCTION": "建造", "ENGINEERING": "工程学", "BUTTRESS": "扶壁", "APPRENTICESHIP": "学徒", "MACHINERY": "机械",
+    "EDUCATION": "教育", "STIRRUPS": "马镫", "MILITARY_TACTICS": "军事战术", "MILITARY_ENGINEERING": "军事工程", "CASTLES": "城堡",
+    "CARTOGRAPHY": "制图学", "MASS_PRODUCTION": "批量生产", "BANKING": "银行业", "GUNPOWDER": "火药", "PRINTING": "印刷术",
+    "SQUARE_RIGGING": "横帆装置", "ASTRONOMY": "天文学", "METAL_CASTING": "金属铸造", "SIEGE_TACTICS": "攻城战术",
+    "INDUSTRIALIZATION": "工业化", "SCIENTIFIC_THEORY": "科学理论", "BALLISTICS": "弹道学", "MILITARY_SCIENCE": "军事科学",
+    "STEAM_POWER": "蒸汽动力", "SANITATION": "卫生设备", "ECONOMICS": "经济学", "RIFLING": "膛线", "FLIGHT": "飞行",
+    "REPLACEABLE_PARTS": "可替换零件", "STEEL": "钢铁", "REFINING": "精炼", "ELECTRICITY": "电力", "RADIO": "无线电", "CHEMISTRY": "化学",
+    "COMBUSTION": "内燃机", "ADVANCED_FLIGHT": "高级飞行", "ROCKETRY": "火箭学", "ADVANCED_BALLISTICS": "高级弹道学",
+    "COMBINED_ARMS": "诸兵种协同", "PLASTICS": "塑料", "COMPUTERS": "计算机", "NUCLEAR_FISSION": "核裂变", "SYNTHETIC_MATERIALS": "合成材料",
+    "TELECOMMUNICATIONS": "电信", "SATELLITES": "卫星", "GUIDANCE_SYSTEMS": "制导系统", "LASERS": "激光", "COMPOSITES": "复合材料",
+    "STEALTH_TECHNOLOGY": "隐形技术", "ROBOTICS": "机器人技术", "NUCLEAR_FUSION": "核聚变", "NANOTECHNOLOGY": "纳米技术",
+    "SEASTEADS": "海上家园", "ADVANCED_AI": "高级人工智能", "ADVANCED_POWER_CELLS": "高级动力电池", "CYBERNETICS": "控制论",
+    "SMART_MATERIALS": "智能材料", "PREDICTIVE_SYSTEMS": "预测系统", "OFFWORLD_MISSION": "地外任务", "FUTURE_TECH": "未来科技",
+}.items()} | {f"CIVIC_{k}": v for k, v in {
+    "CODE_OF_LAWS": "法典", "CRAFTSMANSHIP": "工匠技艺", "FOREIGN_TRADE": "对外贸易", "MILITARY_TRADITION": "军事传统",
+    "STATE_WORKFORCE": "国家劳动力", "EARLY_EMPIRE": "早期帝国", "MYSTICISM": "神秘主义", "GAMES_RECREATION": "游戏与娱乐",
+    "POLITICAL_PHILOSOPHY": "政治哲学", "DRAMA_POETRY": "戏剧与诗歌", "MILITARY_TRAINING": "军事训练", "DEFENSIVE_TACTICS": "防御战术",
+    "RECORDED_HISTORY": "有记载的历史", "THEOLOGY": "神学", "NAVAL_TRADITION": "航海传统", "FEUDALISM": "封建主义",
+    "CIVIL_SERVICE": "文官制度", "MERCENARIES": "雇佣兵", "MEDIEVAL_FAIRES": "中世纪集市", "GUILDS": "行会", "DIVINE_RIGHT": "君权神授",
+    "EXPLORATION": "探索", "HUMANISM": "人文主义", "DIPLOMATIC_SERVICE": "外交部门", "REFORMED_CHURCH": "宗教改革", "MERCANTILISM": "重商主义",
+    "THE_ENLIGHTENMENT": "启蒙运动", "COLONIALISM": "殖民主义", "CIVIL_ENGINEERING": "土木工程", "NATIONALISM": "民族主义",
+    "OPERA_BALLET": "歌剧与芭蕾", "NATURAL_HISTORY": "自然历史", "URBANIZATION": "城市化", "SCORCHED_EARTH": "焦土政策",
+    "CONSERVATION": "自然保护", "CAPITALISM": "资本主义", "MASS_MEDIA": "大众媒体", "MOBILIZATION": "动员", "IDEOLOGY": "意识形态",
+    "NUCLEAR_PROGRAM": "核计划", "SUFFRAGE": "选举权", "TOTALITARIANISM": "极权主义", "CLASS_STRUGGLE": "阶级斗争",
+    "CULTURAL_HERITAGE": "文化遗产", "COLD_WAR": "冷战", "PROFESSIONAL_SPORTS": "职业体育", "RAPID_DEPLOYMENT": "快速部署",
+    "SPACE_RACE": "太空竞赛", "ENVIRONMENTALISM": "环境保护主义", "GLOBALIZATION": "全球化", "SOCIAL_MEDIA": "社交媒体",
+    "NEAR_FUTURE_GOVERNANCE": "近未来治理", "VENTURE_POLITICS": "风险政治", "DISTRIBUTED_SOVEREIGNTY": "分布式主权",
+    "OPTIMIZATION_IMPERATIVE": "最优化命令", "INFORMATION_WARFARE": "信息战", "GLOBAL_WARMING_MITIGATION": "减缓全球变暖",
+    "CULTURAL_HEGEMONY": "文化霸权", "EXODUS_IMPERATIVE": "外迁命令", "SMART_POWER_DOCTRINE": "巧实力主义", "FUTURE_CIVIC": "未来市政",
+}.items()}
+
+# 建议和攻略里会提到的政策卡、总督、政体
+POLICY_CN = {f"POLICY_{k}": v for k, v in {
+    "GOD_KING": "君主崇拜", "URBAN_PLANNING": "城市规划", "ILKUM": "伊尔库姆", "COLONIZATION": "殖民", "CORVEE": "徭役", "DISCIPLINE": "纪律",
+    "SURVEY": "勘探", "AGOGE": "斯巴达教育", "MANEUVER": "演习", "CONSCRIPTION": "征兵", "LIMITANEI": "边防军", "SERFDOM": "农奴制",
+    "FEUDAL_CONTRACT": "封建契约", "PROFESSIONAL_ARMY": "职业军队", "NATURAL_PHILOSOPHY": "自然哲学", "AESTHETICS": "美学", "SCRIPTURE": "经文",
+    "RATIONALISM": "理性主义", "REVELATION": "启示", "CHARISMATIC_LEADER": "魅力领袖", "DIPLOMATIC_LEAGUE": "外交联盟",
+    "ONLINE_COMMUNITIES": "在线社区", "HERITAGE_TOURISM": "遗产旅游", "SATELLITE_BROADCASTS": "卫星广播",
+    "INTEGRATED_SPACE_CELL": "综合太空单元", "INTERNATIONAL_SPACE_AGENCY": "国际空间站", "FIVE_YEAR_PLAN": "五年计划",
+}.items()}
+GOVERNOR_CN = {
+    "GOVERNOR_THE_RESOURCE_MANAGER": "马格努斯", "GOVERNOR_THE_EDUCATOR": "平哥拉", "GOVERNOR_THE_BUILDER": "梁", "GOVERNOR_THE_AMBASSADOR": "阿玛尼",
+    "GOVERNOR_THE_DEFENDER": "维克托", "GOVERNOR_THE_MERCHANT": "雷娜", "GOVERNOR_THE_CARDINAL": "莫克夏", "GOVERNOR_IBRAHIM": "易卜拉欣",
 }
+GOVERNMENT_CN = {f"GOVERNMENT_{k}": v for k, v in {
+    "OLIGARCHY": "寡头政体", "CLASSICAL_REPUBLIC": "古典共和", "AUTOCRACY": "独裁统治", "MONARCHY": "君主制", "MERCHANT_REPUBLIC": "商人共和国",
+    "THEOCRACY": "神权政治", "FASCISM": "法西斯主义", "COMMUNISM": "共产主义", "DEMOCRACY": "民主主义", "CORPORATE_LIBERTARIANISM": "企业自由主义",
+    "DIGITAL_DEMOCRACY": "数字民主", "SYNTHETIC_TECHNOCRACY": "合成技术官僚",
+}.items()}
+_PROMOTION_CN = {"PROVISION": "供给", "CONNOISSEUR": "鉴赏家", "RESEARCHER": "研究员", "GROUNDBREAKER": "破土动工"}  # 总督头衔：类型名的结尾 → 译名
+
+
+def building_cn(k: str) -> str:
+    """BUILDING_ 后面那段 → 名字。"""
+    return GAME.get("BUILDING_" + k) or BUILDINGS.get(k, k.replace("_", " ").title())
+
+
+def policy_cn(k: str) -> str:
+    return GAME.get("POLICY_" + k) or POLICY_CN.get("POLICY_" + k, k.replace("_", " ").title())
+
+
+def governor_cn(t: str) -> str:
+    return GAME.get(t) or GOVERNOR_CN.get(t, t)
 
 
 def type_name(t: str, sit=None) -> str:
@@ -187,15 +236,17 @@ def type_name(t: str, sit=None) -> str:
 
 # 又是名字又是平常说话用的词，不在句子里替换
 _PLAIN_WORDS = {"市场", "银行", "机场", "工厂", "商人", "骑士", "步兵", "骑兵", "港口", "运河", "社区", "石头", "黄金", "间谍", "大学", "火炮"}
+_quoted: dict[str, str] = {}  # 科技、市政、政策卡的名字多半也是平常的词，只换「」里的
+_QUOTE = re.compile("「([^「」]{1,12})」")
 
 
 def _own_names() -> dict[str, str]:
-    """手写的译名：类型名 → 中文。"""
+    """手写的译名：类型名 → 中文。这些词在句子里一看就是专有名词。"""
     from civ6_advisor.facts import IMPROVEMENT_CN
 
     return ({f"UNIT_{k}": v for k, v in UNITS.items()} | {f"BUILDING_{k}": v for k, v in BUILDINGS.items()}
             | {f"DISTRICT_{k}": v for k, v in DISTRICTS.items()} | {f"RESOURCE_{k}": v for k, v in RESOURCES.items()}
-            | {k: v for k, v in IMPROVEMENT_CN.items()})
+            | {k: v for k, v in IMPROVEMENT_CN.items()} | GOVERNOR_CN | GOVERNMENT_CN)
 
 
 def use_game_names(table: dict[str, str]) -> None:
@@ -203,6 +254,12 @@ def use_game_names(table: dict[str, str]) -> None:
     global _swap
     GAME.clear()
     GAME.update({str(k): str(v) for k, v in table.items()})
+    _quoted.clear()
+    _quoted.update({cn: GAME[t] for t, cn in (TECH_CIVIC_CN | POLICY_CN).items() if t in GAME and GAME[t] != cn})
+    for tail, cn in _PROMOTION_CN.items():
+        real = next((v for k, v in GAME.items() if k.startswith("GOVERNOR_PROMOTION_") and k.endswith(tail)), cn)
+        if real != cn:
+            _quoted[cn] = real
     own = _own_names()
     known = {v: k for k, v in own.items()}  # 译名 → 类型名
     change = {cn: GAME[t] for cn, t in known.items()
@@ -217,7 +274,11 @@ def use_game_names(table: dict[str, str]) -> None:
 
 def localize(text: str) -> str:
     """把一句话里手写的译名换成玩家游戏里的叫法。"""
-    if _swap is None or not text:
+    if not text:
+        return text
+    if _quoted and "「" in text:
+        text = _QUOTE.sub(lambda m: f"「{_quoted.get(m[1], m[1])}」", text)
+    if _swap is None:
         return text
     pat, change = _swap
     return pat.sub(lambda m: change.get(m[0], m[0]), text)

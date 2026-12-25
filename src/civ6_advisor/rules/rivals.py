@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 
+from civ6_advisor import pace
 from civ6_advisor.game import Situation
 from civ6_advisor.rules.base import Finding, Priority, rule
 
@@ -20,24 +21,13 @@ def rank_of(mine: float, others: list[float]) -> int:
     return 1 + sum(1 for v in others if v > mine)
 
 
-# 社区常见的铺城节奏（标准速度，较高难度）：T30 两座、T50 三四座、T70 六座左右、T100 八座以上
-CITY_BENCH = ((30, 2), (50, 4), (70, 6), (100, 8))
-
-
-def city_benchmark(turn: int) -> int:
-    prev_t, prev_n = 0, 1
-    for t, n in CITY_BENCH:
-        if turn <= t:
-            return max(1, round(prev_n + (n - prev_n) * (turn - prev_t) / (t - prev_t)))
-        prev_t, prev_n = t, n
-    return CITY_BENCH[-1][1]
+def city_benchmark(sit: Situation) -> int:
+    """这时候一般该有几座城：和「路线」页用同一条线。高手铺得更快，见 knowledge/topics/chop_and_cost.md。"""
+    return max(1, round(pace.line("cities", pace.std_turn(sit))))
 
 
 def _expand_fix(sit: Situation) -> str:
-    b = city_benchmark(sit.overview.turn)
-    have = len(sit.cities)
-    if have >= b:
-        return "城市数量本身达标，对手只是铺得更快；注意抢好地"
+    b, have = city_benchmark(sit), len(sit.cities)
     return (f"第 {sit.overview.turn} 回合一般应有约 {b} 座城（你 {have} 座）。开拓者优先：插「殖民」、金币直接买开拓者，"
             "马格努斯升「供给」出开拓者不掉人口")
 
@@ -51,8 +41,9 @@ def yield_ranking(sit: Situation):
     metrics = [
         ("科研", o.science_yield, [r.sci for r in sit.rivals], "学院区、图书馆、科研类城邦"),
         ("文化", o.culture_yield, [r.cul for r in sit.rivals], "剧院广场、纪念碑、文化类城邦"),
-        ("城市数", len(sit.cities), [r.cities for r in sit.rivals], _expand_fix(sit)),
     ]
+    if pace.std_turn(sit) <= 140 and len(sit.cities) < city_benchmark(sit):  # 自己够了就不用比；再晚铺新城也不划算了
+        metrics.append(("城市数", len(sit.cities), [r.cities for r in sit.rivals], _expand_fix(sit)))
     from civ6_advisor.rules.empire import profile
 
     prof = profile(sit)
@@ -69,15 +60,17 @@ def yield_ranking(sit: Situation):
 
 @rule
 def runaway_rival(sit: Situation):
-    """有对手在某条胜利线上大幅领先时提醒。"""
+    """有对手在某条胜利线上大幅领先时提醒。读到了排名数据就由 victory.py 提醒，说得更细。"""
+    if sit.extras and sit.extras.victory:
+        return
     for r in sit.rivals:
-        if r.sci_vp and r.sci_vp >= 30 and not (sit.extras and sit.extras.victory):  # 读到了排名数据就由 victory.py 提醒
+        if r.sci_vp and r.sci_vp >= 30:
             yield Finding(
                 Priority.HIGH,
                 "外交",
                 f"{r.name} 科技胜利进度很快",
                 "对方已经进入太空竞赛后段。",
-                "考虑联合其他文明对它宣战，或者派间谍破坏太空港。",
+                "考虑联合其他文明对它宣战，或者派间谍破坏宇航中心。",
             )
         if r.diplo_vp and r.diplo_vp >= 15:
             yield Finding(

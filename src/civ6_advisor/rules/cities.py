@@ -27,7 +27,7 @@ def idle_production(sit: Situation):
             # 金币建议已经要在这座城买第一名了：锤子就去造第二名，两条建议不打架
             if bought and picks:
                 action = (f"直接花 {bought[1].gold_cost} 金买{picks[0].name}（{bought[3]}），"
-                          + (f"锤子改造{rest[0].name}：{'；'.join(rest[0].reasons[:2])}" if rest else "锤子再挑一个项目"))
+                          + (f"城市自己同时造{rest[0].name}：{'；'.join(rest[0].reasons[:2])}" if rest else "城市自己再挑一个项目造"))
                 picks = rest
             plots = [Plot(c.x, c.y, "city", c.name)]
             if picks and picks[0].item.startswith("DISTRICT_"):
@@ -39,7 +39,7 @@ def idle_production(sit: Situation):
                 Priority.HIGH,
                 "城市",
                 f"{'首都' if is_capital(c) else ''}{c.name} 没有在生产任何东西",
-                f"每回合 {c.production:.0f} 锤正在浪费。",
+                f"每回合 {c.production:.0f} 点生产力正在浪费。",
                 action,
                 c.city_id,
                 plots,
@@ -53,7 +53,7 @@ def _suggest_build(sit: Situation, c) -> str:
     phase = game_phase(sit)
     prof = profile(sit)
     if prof and prof.has("gold_buy"):
-        return f"{prof.name}手造建筑吃亏：锤子用来出单位和区域，建筑用金币/信仰买。"
+        return f"{prof.name}手造建筑吃亏：生产力用来出单位和区域，建筑用金币或信仰买。"
     has = {d.upper() for d in c.districts}
     builders = sum(1 for u in sit.units if is_builder(u))
     if phase == "开局" and len(sit.cities) <= 2:
@@ -70,7 +70,7 @@ def _suggest_build(sit: Situation, c) -> str:
         elif prof and prof.has("district_features"):
             note = "（注意：专业区要建在森林/雨林/沼泽上）"
         return f"人口够了还没有专业区，按{prof.name if prof else '当前'}路线优先建{first}{note}。"
-    return "挑一个符合当前胜利路线的项目，别让锤子空转。"
+    return "挑一个符合当前胜利路线的项目，别让生产力空转。"
 
 
 @rule
@@ -143,7 +143,7 @@ def _loyalty_fix(sit: Situation, c) -> str:
     text = "、".join(use) + "。"
     if got >= need:
         return text + f"加起来约 +{got:.0f}，够补上缺口。"
-    return text + f"加起来约 +{got:.0f}，还不够：再用国内商路送粮长人口，或者在旁边再建一座城互相支撑。"
+    return text + f"加起来约 +{got:.0f}，还不够：再从这座城开一条国内商路长人口（粮食归出发的城），或者在旁边再建一座城互相支撑。"
 
 
 @rule

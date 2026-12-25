@@ -14,14 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+
 T = "TECH_"
 C = "CIVIC_"
-
-GOV_CN = {
-    "GOVERNOR_THE_RESOURCE_MANAGER": "马格努斯", "GOVERNOR_THE_BUILDER": "梁", "GOVERNOR_THE_EDUCATOR": "平哥拉",
-    "GOVERNOR_THE_MERCHANT": "雷娜", "GOVERNOR_THE_CARDINAL": "莫克夏", "GOVERNOR_THE_AMBASSADOR": "阿玛尼",
-    "GOVERNOR_THE_DEFENDER": "维克托", "GOVERNOR_IBRAHIM": "易卜拉欣",
-}
 
 
 @dataclass
@@ -126,7 +121,7 @@ def civics(**kw) -> dict:
 
 # 常用路线片段
 SPACE_TECH = techs(WRITING=(15, "学院区"), EDUCATION=(25, "大学"), APPRENTICESHIP=(12, "工业区"),
-                   INDUSTRIALIZATION=(15, "工厂"), ROCKETRY=(30, "太空港"), SCIENTIFIC_THEORY=(10, "研究实验室路线"))
+                   INDUSTRIALIZATION=(15, "工厂"), ROCKETRY=(30, "宇航中心"), SCIENTIFIC_THEORY=(10, "研究实验室路线"))
 RELIGION_TECH = techs(ASTROLOGY=(40, "圣地 → 宗教，抢名额"))
 RELIGION_CIVIC = civics(MYSTICISM=(12, "宗教路线"), THEOLOGY=(22, "神庙"), REFORMED_CHURCH=(12, "神权政体"))
 CULTURE_CIVIC = civics(DRAMA_POETRY=(25, "剧院广场"), HUMANISM=(18, "博物馆/考古"), NATURAL_HISTORY=(18, "考古学家"),
@@ -145,14 +140,14 @@ def chop_space(civ, name, pitch, extra_core=(), first=(), **kw) -> Playstyle:
         Step("3 座学院区", dist("CAMPUS", 3), 90, "森林留着，马格努斯就位后砍进学院区"),
         Step("教育（大学）", tech("EDUCATION"), 110),
         Step("2 座工业区", dist("INDUSTRIAL_ZONE", 2), 140),
-        Step("火箭学，建太空港", dist("SPACEPORT"), 240, "太空港和太空项目都能用砍树推，提前留好林子"),
+        Step("火箭学，建宇航中心", dist("SPACEPORT"), 240, "宇航中心和太空项目都能用砍树推，提前留好林子"),
     ]
     tech_ = dict(SPACE_TECH)
     tech_.update(kw.pop("tech", {}))
     civic_ = dict(CHOP_CIVIC)
     civic_.update(kw.pop("civic", {}))
     prod = {"DISTRICT_CAMPUS": (25, "流派核心：学院区"), "UNIT_BUILDER": (18, "砍树需要建造者"),
-            "DISTRICT_INDUSTRIAL_ZONE": (15, "工业区"), "DISTRICT_SPACEPORT": (40, "太空港")}
+            "DISTRICT_INDUSTRIAL_ZONE": (15, "工业区"), "DISTRICT_SPACEPORT": (40, "宇航中心")}
     prod.update(kw.pop("prod", {}))
     return Playstyle(
         id=civ + "_CHOP", civ=civ, name=name, pitch=pitch, goal="科技",
@@ -209,12 +204,12 @@ def _all() -> list[Playstyle]:
           "平哥拉（科研、伟人点）→ 莫克夏（信仰购买）",
           [S("2 座学院区", dist("CAMPUS", 2), 75), S("一座圣地（保底先知）", dist("HOLY_SITE"), 80),
            S("教育（伊斯兰学校）", tech("EDUCATION"), 110), S("任命平哥拉", gov(PINGALA), 90),
-           S("4 座学院区", dist("CAMPUS", 4), 140), S("太空港", dist("SPACEPORT"), 240)],
-          tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (28, "流派核心"), "DISTRICT_SPACEPORT": (40, "太空港")},
+           S("4 座学院区", dist("CAMPUS", 4), 140), S("宇航中心", dist("SPACEPORT"), 240)],
+          tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (28, "流派核心"), "DISTRICT_SPACEPORT": (40, "宇航中心")},
           avoid=["为抢宗教牺牲学院区（先知是保底的）"]),
         chop_space("CIVILIZATION_AUSTRALIA", "马格努斯砍树飞天流（魅力学院）",
                    "学院区放在惊艳地块拿 +3 相邻，马格努斯砍树推区域，飞天。",
-                   extra_core=["学院区优先放迷人/惊艳地块（+1/+3）", "沿海建城（+3 住房）", "被宣战后 10 回合 +100% 产能，正好推太空项目"]),
+                   extra_core=["学院区优先放迷人/惊艳地块（+1/+3）", "沿海建城（+3 住房）", "被宣战后 10 回合 +100% 生产力，正好推太空项目"]),
         P("CIVILIZATION_AZTEC_EAGLE", "CIVILIZATION_AZTEC", "鹰武士抓奴建区流",
           "鹰武士打赢会抓对手的单位变成建造者，用建造者次数推区域。", "征服",
           ["开局出 3-4 个鹰武士打最近的邻居或城邦，抓到的建造者全部推区域", "奢侈品多给宜居和区域加成", "抓到足够建造者后再扩张"],
@@ -229,7 +224,7 @@ def _all() -> list[Playstyle]:
           "平哥拉 → 马格努斯",
           [S("书写（学院区）", tech("WRITING"), 25), S("学院区", dist("CAMPUS"), 50),
            S("扩到 5 座城", cities(5), 70), S("商业中心（每种专业区都早建一个）", dist("COMMERCIAL_HUB"), 100),
-           S("太空港", dist("SPACEPORT"), 230)],
+           S("宇航中心", dist("SPACEPORT"), 230)],
           tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (20, "流派核心")}),
         P("CIVILIZATION_BRAZIL_CARNIVAL", "CIVILIZATION_BRAZIL", "雨林狂欢节伟人流",
           "保留雨林拿相邻，狂欢节区域出伟人点，伟人带动文化。", "文化",
@@ -269,7 +264,7 @@ def _all() -> list[Playstyle]:
            S("对外贸易", civic("FOREIGN_TRADE"), 40), S("3 座学院区", dist("CAMPUS", 3), 120)],
           tech=techs(POTTERY=(30, "送商人")) | SPACE_TECH, expand=7),
         P("CIVILIZATION_EGYPT_RIVER", "CIVILIZATION_EGYPT", "河谷奇观文化流",
-          "河边区域和奇观 +15% 产能，狮身人面像加信仰文化，奇观堆旅游。", "文化",
+          "河边区域和奇观 +15% 生产力，狮身人面像加信仰文化，奇观堆旅游。", "文化",
           ["奇观和区域挨河建", "狮身人面像放在奇观旁", "拉美西斯建奇观给大量文化"],
           "梁（奇观、公园）→ 平哥拉",
           [S("石工术", tech("MASONRY"), 25), S("一个早期奇观", building("PYRAMIDS"), 70),
@@ -291,13 +286,13 @@ def _all() -> list[Playstyle]:
                       civic=civics(HUMANISM=(15, "考古博物馆"), NATURAL_HISTORY=(15, "考古学家"))),
         P("CIVILIZATION_FRANCE_WONDERS", "CIVILIZATION_FRANCE", "中世纪奇观城堡旅游流",
           "中世纪以后的奇观更快，城堡（Château）挨河挨奇观给文化旅游。", "文化",
-          ["河边建城，奇观和城堡都要挨河", "中世纪以后奇观产能 +20%", "间谍偷伟大作品（凯瑟琳）"],
+          ["河边建城，奇观和城堡都要挨河", "中世纪以后奇观生产力 +20%", "间谍偷伟大作品（凯瑟琳）"],
           "梁 → 平哥拉",
           [S("2 座剧院广场", dist("THEATER", 2), 100), S("人文主义", civic("HUMANISM"), 140),
            S("任命梁", gov(LIANG), 110), S("3 座剧院广场", dist("THEATER", 3), 160)],
           civic=CULTURE_CIVIC, prod={"DISTRICT_THEATER": (22, "文化")}),
         P("CIVILIZATION_GAUL_MINES", "CIVILIZATION_GAUL", "矿山抢地奥皮杜姆速攻",
-          "矿山文化炸弹抢地，奥皮杜姆早产能，盖萨泰抱团速攻。", "征服",
+          "矿山文化炸弹抢地，奥皮杜姆早生产力，盖萨泰抱团速攻。", "征服",
           ["开局采矿、多建矿山", "区域不挨市中心", "单位抱团推进"],
           "维克托 → 马格努斯",
           [S("采矿", tech("MINING"), 12), S("铁器加工（奥皮杜姆）", tech("IRON_WORKING"), 50),
@@ -327,7 +322,7 @@ def _all() -> list[Playstyle]:
            S("任命阿玛尼", gov(AMANI), 80), S("人文主义", civic("HUMANISM"), 130)],
           civic=CULTURE_CIVIC, prod={"DISTRICT_THEATER": (28, "卫城")}),
         P("CIVILIZATION_HUNGARY_LEVY", "CIVILIZATION_HUNGARY", "隔河区域征召城邦流",
-          "区域建在隔河一侧拿 +50% 产能，征召城邦军队打仗。", "征服/外交",
+          "区域建在隔河一侧拿 +50% 生产力，征召城邦军队打仗。", "征服/外交",
           ["区域放在和市中心隔河的地块", "多派使者拿宗主", "征召单位当主力，免费升级"],
           "阿玛尼（宗主）→ 维克托",
           [S("任命阿玛尼，多派使者拿城邦宗主", gov(AMANI), 80), S("第一座学院区（隔河放）", dist("CAMPUS"), 100),
@@ -338,14 +333,14 @@ def _all() -> list[Playstyle]:
           ["山边建城，梯田挨淡水、挨山", "学院区挨山", "人口越多科研越高"],
           "平哥拉 → 马格努斯",
           [S("扩到 5 座城", cities(5), 70), S("3 座学院区", dist("CAMPUS", 3), 100),
-           S("教育", tech("EDUCATION"), 110), S("太空港", dist("SPACEPORT"), 230)],
+           S("教育", tech("EDUCATION"), 110), S("宇航中心", dist("SPACEPORT"), 230)],
           tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (25, "流派核心")}),
         religion_rush("CIVILIZATION_INDIA", "阶梯井和平宗教流",
                       "阶梯井保人口，宗教传播 + 跟随者信条叠加（印度能吃所有宗教的跟随者信条）。",
                       extra_core=["阶梯井放在农田旁", "让多个宗教进入你的城市（每个宗教的跟随者信条都生效）"]),
         P("CIVILIZATION_INDONESIA_SEA", "CIVILIZATION_INDONESIA", "海上信仰舰队流",
           "沿海圣地出信仰，信仰买海军打沿海城市。", "征服/宗教",
-          ["城沿海，区域挨海", "信仰买江（海军远程）", "甘榜加粮锤"],
+          ["城沿海，区域挨海", "信仰买江（海军远程）", "甘榜加粮和生产力"],
           "莫克夏 → 维克托",
           [S("航海术", tech("SAILING"), 25), S("沿海圣地", dist("HOLY_SITE"), 50),
            S("创立宗教", religion(), 80), S("港口", dist("HARBOR", 2), 100)],
@@ -375,7 +370,7 @@ def _all() -> list[Playstyle]:
           ["书院独立放（相邻区域会扣它）", "矿山挨书院加科研", "人口多科研多"],
           "平哥拉 → 马格努斯",
           [S("书写", tech("WRITING"), 25), S("3 座书院", dist("CAMPUS", 3), 90),
-           S("教育", tech("EDUCATION"), 110), S("太空港", dist("SPACEPORT"), 220)],
+           S("教育", tech("EDUCATION"), 110), S("宇航中心", dist("SPACEPORT"), 220)],
           tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (30, "书院")}, expand=6),
         P("CIVILIZATION_MACEDON_CONQUEST", "CIVILIZATION_MACEDON", "亚历山大不停征服流",
           "不厌战，占城就送奖励，一路打下去。", "征服",
@@ -387,7 +382,7 @@ def _all() -> list[Playstyle]:
           tech=techs(BRONZE_WORKING=(20, "军营"), IRON_WORKING=(20, "持盾卫士"), HORSEBACK_RIDING=(15, "同伴骑兵")),
           civic=WAR_CIVIC, prod={"DISTRICT_ENCAMPMENT": (25, "流派核心")}),
         P("CIVILIZATION_MALI_FAITHBUY", "CIVILIZATION_MALI", "沙漠信仰购买流",
-          "锤子只造区域和奇观，单位建筑用金币信仰买；宗教取胜。", "宗教",
+          "生产力只造区域和奇观，单位建筑用金币信仰买；宗教取胜。", "宗教",
           ["沙漠挨城市中心给粮信仰", "苏古巴挨圣地 +2 金", "曼萨：国际商路金币"],
           "雷娜（承包商：金币买区域）→ 莫克夏（信仰买区域）",
           [S("占星术", tech("ASTROLOGY"), 20), S("圣地", dist("HOLY_SITE"), 40), S("创立宗教", religion(), 65),
@@ -398,7 +393,7 @@ def _all() -> list[Playstyle]:
           avoid=["手造单位和建筑（-30%，用金币/信仰买）"]),
         religion_rush("CIVILIZATION_MAORI", "森林马拉埃信仰流",
                       "不砍林，海上挑好地建首都，信仰和马拉埃转文化。", goal="宗教/文化",
-                      extra_core=["绝对不砍树（毛利不能采伐，森林本身有锤）"]),
+                      extra_core=["绝对不砍树（毛利不能采伐，森林本身有生产力）"]),
         P("CIVILIZATION_MAPUCHE_GOLDEN", "CIVILIZATION_MAPUCHE", "黄金时代反制征服流",
           "对方进黄金时代就打（+10），总督压忠诚夺城。", "征服",
           ["盯住邻居的时代状态", "总督派到边境城", "契马穆尔放高魅力"],
@@ -411,7 +406,7 @@ def _all() -> list[Playstyle]:
           ["只在首都 6 格内建城", "天文台挨农场/种植园", "农场给住房，人口快"],
           "平哥拉 → 马格努斯",
           [S("扩到 6 座城（都在 6 格内）", cities(6), 80), S("3 座天文台", dist("CAMPUS", 3), 100),
-           S("教育", tech("EDUCATION"), 110), S("太空港", dist("SPACEPORT"), 220)],
+           S("教育", tech("EDUCATION"), 110), S("宇航中心", dist("SPACEPORT"), 220)],
           tech=SPACE_TECH, prod={"DISTRICT_CAMPUS": (28, "天文台")}, expand=7,
           avoid=["在首都 6 格外建城（-15%）"]),
         P("CIVILIZATION_MONGOLIA_HORDE", "CIVILIZATION_MONGOLIA", "驿站骑兵征服流",
@@ -434,14 +429,14 @@ def _all() -> list[Playstyle]:
           tech=techs(SAILING=(25, "长船"), MILITARY_TACTICS=(25, "狂战士")), civic=WAR_CIVIC),
         P("CIVILIZATION_NUBIA_ARCHERS", "CIVILIZATION_NUBIA", "皮塔提弓箭手速攻",
           "投石兵 → 弓术 → 皮塔提弓箭手配近战速攻邻居。", "征服",
-          ["第一个生产投石兵", "弓箭手 +30% 产能，配 2 个近战负责占城", "金字塔放沙漠"],
+          ["第一个生产投石兵", "弓箭手 +30% 生产力，配 2 个近战负责占城", "金字塔放沙漠"],
           "梁 → 维克托",
           [S("弓术", tech("ARCHERY"), 20), S("4 个皮塔提弓箭手", units(("PITATI", "ARCHER"), 4), 40),
            S("城市达到 3 座（含攻占的）", cities(3), 60), S("第一座学院区", dist("CAMPUS"), 90)],
           tech=techs(ARCHERY=(35, "皮塔提")), civic=WAR_CIVIC, prod={"UNIT_NUBIAN_PITATI": (35, "流派核心")}),
         P("CIVILIZATION_OTTOMAN_SIEGE", "CIVILIZATION_OTTOMAN", "投石机速攻→耶尼切里",
           "工程学投石机配弓箭手速攻，文艺复兴耶尼切里 + 射石炮。", "征服",
-          ["攻城单位 +50% 产能", "易卜拉欣跟着前线（10 格）", "占领城保留人口"],
+          ["攻城单位 +50% 生产力", "易卜拉欣跟着前线（10 格）", "占领城保留人口"],
           "易卜拉欣（军事总指挥）→ 维克托",
           [S("书写", tech("WRITING"), 25), S("工程学（投石机）", tech("ENGINEERING"), 70),
            S("3 个投石机", units(("CATAPULT",), 3), 85), S("任命易卜拉欣", gov("GOVERNOR_IBRAHIM"), 90),
@@ -473,7 +468,7 @@ def _all() -> list[Playstyle]:
           "雷娜 → 平哥拉",
           [S("航海术", tech("SAILING"), 25), S("对外贸易", civic("FOREIGN_TRADE"), 45),
            S("2 座港口", dist("HARBOR", 2), 90), S("3 座学院区", dist("CAMPUS", 3), 120),
-           S("太空港", dist("SPACEPORT"), 230)],
+           S("宇航中心", dist("SPACEPORT"), 230)],
           tech=SPACE_TECH | techs(SAILING=(20, "海"), CELESTIAL_NAVIGATION=(20, "港口")),
           civic=civics(FOREIGN_TRADE=(25, "商路")), prod={"DISTRICT_HARBOR": (25, "港口"), "UNIT_TRADER": (20, "商路")}),
         P("CIVILIZATION_ROME_LEGION", "CIVILIZATION_ROME", "军团速推流",
@@ -488,12 +483,12 @@ def _all() -> list[Playstyle]:
                       "半价修道院先知点多，冻土扩张，极光之舞。",
                       extra_core=["城建在冻土与草原交界", "万神殿极光之舞"], expand=6),
         chop_space("CIVILIZATION_SCOTLAND", "高尔夫宜居砍树飞天流",
-                   "宜居拉满拿科研产能加成，马格努斯砍树推学院和工业区。",
+                   "宜居拉满拿科研生产力加成，马格努斯砍树推学院和工业区。",
                    extra_core=["每座城高尔夫球场", "宜居 +5 以上狂喜"]),
         P("CIVILIZATION_SCYTHIA_HORSE", "CIVILIZATION_SCYTHIA", "双倍骑手速攻流",
           "骑手造一送二，骑射手削血、骑手占城。", "征服",
           ["畜牧业找马", "骑手为主、萨卡削血", "打残血敌人 +5，击杀回血"],
-          "马格努斯（产能）→ 维克托",
+          "马格努斯（生产力）→ 维克托",
           [S("骑马术", tech("HORSEBACK_RIDING"), 20), S("6 个骑兵", units(("HORSEMAN", "SAKA"), 6), 45),
            S("城市达到 4 座（含攻占的）", cities(4), 70)],
           tech=techs(ANIMAL_HUSBANDRY=(20, "马"), HORSEBACK_RIDING=(35, "骑手")), civic=WAR_CIVIC,

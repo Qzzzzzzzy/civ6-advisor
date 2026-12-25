@@ -11,6 +11,7 @@ from civ_mcp import lua as lq
 from civ6_advisor.civ_info import Ability, CivIdentity
 from civ6_advisor.facts import EmpireFacts, ResourceTile
 from civ6_advisor.game import Situation
+from civ6_advisor.tree import FALLBACK, Tree
 
 
 def mock_situation() -> Situation:
@@ -150,8 +151,10 @@ def mock_situation() -> Situation:
         ],
     }
     facts = EmpireFacts(
-        techs={"TECH_POTTERY", "TECH_MINING", "TECH_WRITING", "TECH_BRONZE_WORKING"},
-        civics={"CIVIC_CODE_OF_LAWS", "CIVIC_FOREIGN_TRADE"},
+        techs={f"TECH_{t}" for t in ("POTTERY", "MINING", "WRITING", "BRONZE_WORKING", "SAILING", "ASTROLOGY", "IRRIGATION",
+                                     "THE_WHEEL", "CURRENCY")},
+        civics={f"CIVIC_{c}" for c in ("CODE_OF_LAWS", "FOREIGN_TRADE", "CRAFTSMANSHIP", "EARLY_EMPIRE", "STATE_WORKFORCE", "MYSTICISM",
+                                       "MILITARY_TRADITION")},
         resources=[
             ResourceTile("北京", 25, 10, "RESOURCE_IVORY", "luxury", "IMPROVEMENT_CAMP", "TECH_ANIMAL_HUSBANDRY", False),
             ResourceTile("北京", 23, 12, "RESOURCE_HORSES", "strategic", "IMPROVEMENT_PASTURE", "TECH_ANIMAL_HUSBANDRY", False),
@@ -163,8 +166,32 @@ def mock_situation() -> Situation:
     return Situation(
         overview=ov, civ=civ, settle_spots=settle_spots, production_options=production_options, facts=facts, cities=cities, units=units, threats=threats, tech=tech, diplomacy=diplomacy,
         extras=_mock_extras(), notifications=notifications, rivals=rivals, government=government, governors=governors, envoys=envoys,
-        pantheon=pantheon,
+        pantheon=pantheon, race=_mock_race(), tree=Tree(FALLBACK.nodes),
     )
+
+
+def _mock_race():
+    from civ6_advisor.race import parse_race
+
+    return parse_race([
+        "PROJECT|PROJECT_LAUNCH_EARTH_SATELLITE|1500|0|0|TECH_ROCKETRY", "PROJECT|PROJECT_LAUNCH_MOON_LANDING|1500|0|0|TECH_SATELLITES",
+        "PROJECT|PROJECT_LAUNCH_MARS_BASE|1800|0|0|TECH_NANOTECHNOLOGY", "PROJECT|PROJECT_LAUNCH_EXOPLANET_EXPEDITION|2100|0|0|TECH_SMART_MATERIALS",
+        "PROJECT|PROJECT_TERRESTRIAL_LASER|1200|0|0|TECH_OFFWORLD_MISSION", "PROJECT|PROJECT_ORBITAL_LASER|1200|0|0|TECH_OFFWORLD_MISSION",
+        "LAUNCHED|1|0", "LAUNCHED|2|0", "LIMIT|501", "CONGRESS|21", "TOURISM|0", "VISITORS|1|1|0|0", "VISITORS|2|1|0|1",
+        "CAPITAL|1|28|8|哈拉和林",
+    ], turn=68)
+
+
+def demo_tracker():
+    """演示用的跨回合记录：前 67 回合的产出是编的，好让「路线」页和复盘有东西看。"""
+    from civ6_advisor import pace
+    from civ6_advisor.coach import Tracker
+
+    t = Tracker()
+    rows = [pace.Snap(i, round(pace.line("sci", i) * (0.8 + i / 90), 1), round(pace.line("cul", i) * 1.1, 1), 6.0, 1 + (i > 24) + (i > 52),
+                      1 + i // 4, i * 2, faith=float(i)) for i in range(1, 68)]
+    t.data.update(civ="CIVILIZATION_CHINA", civ_name="中国", leader="LEADER_QIN", start_turn=1, last_turn=67, turns_seen=67, log=[list(r) for r in rows])
+    return t
 
 
 def _mock_extras():

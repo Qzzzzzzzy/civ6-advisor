@@ -168,6 +168,9 @@ def test_religion_rules_follow_civ():
 def test_expansion_target_follows_civ():
     sit = with_civ("CIVILIZATION_ROME")
     sit.units = [u for u in sit.units if u.unit_type != "UNIT_SETTLER"]  # 有开拓者时不提示扩张
+    assert not [x for x in analyze(sit) if "扩张偏慢" in x.title]  # 空闲的北京那条里已经让它出开拓者了，不说两遍
+    for c in sit.cities:
+        c.currently_building = "BUILDING_GRANARY"
     rome = [x for x in analyze(sit) if "扩张偏慢" in x.title]
     assert rome and "罗马前期目标约 8 座城" in rome[0].detail
 

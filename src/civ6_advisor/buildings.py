@@ -99,13 +99,13 @@ PROJECT: dict[str, tuple[float, tuple[str, ...], str, str]] = {
     "PROJECT_BREAD_AND_CIRCUSES": (4, (), "面包与马戏", "忠诚度告急时用：这座城和周围的城忠诚度上升"),
     "PROJECT_LAUNCH_EARTH_SATELLITE": (62, ("科技",), "发射卫星", "科技胜利第一步"),
     "PROJECT_LAUNCH_MOON_LANDING": (62, ("科技",), "登月", "科技胜利第二步"),
-    "PROJECT_LAUNCH_MARS_COLONY": (64, ("科技",), "火星殖民地", "科技胜利第三步"),
-    "PROJECT_LAUNCH_MARS_HABITAT": (62, ("科技",), "火星居住舱", "科技胜利的火星项目"),
-    "PROJECT_LAUNCH_MARS_HYDROPONICS": (62, ("科技",), "火星水培舱", "科技胜利的火星项目"),
-    "PROJECT_LAUNCH_MARS_REACTOR": (62, ("科技",), "火星反应堆", "科技胜利的火星项目"),
-    "PROJECT_LAUNCH_EXOPLANET_EXPEDITION": (70, ("科技",), "系外行星远征", "最后一步，飞到就赢"),
-    "PROJECT_ORBITAL_LASER": (55, ("科技",), "轨道激光站", "让远征飞得更快"),
-    "PROJECT_TERRESTRIAL_LASER": (55, ("科技",), "地面激光站", "让远征飞得更快"),
+    "PROJECT_LAUNCH_MARS_BASE": (64, ("科技",), "火星基地", "科技胜利第三步"),
+    "PROJECT_LAUNCH_MARS_HABITATION": (62, ("科技",), "火星居住舱", "科技胜利的火星项目，三个都做完就赢"),
+    "PROJECT_LAUNCH_MARS_HYDROPONICS": (62, ("科技",), "火星水培舱", "科技胜利的火星项目，三个都做完就赢"),
+    "PROJECT_LAUNCH_MARS_REACTOR": (62, ("科技",), "火星反应堆", "科技胜利的火星项目，三个都做完就赢"),
+    "PROJECT_LAUNCH_EXOPLANET_EXPEDITION": (70, ("科技",), "系外行星远征", "最后一个项目，飞船出发以后飞到就赢"),
+    "PROJECT_ORBITAL_LASER": (58, ("科技",), "轨道激光站", "飞船每回合多飞 1 光年，可以反复造"),
+    "PROJECT_TERRESTRIAL_LASER": (58, ("科技",), "地面激光站", "飞船每回合多飞 1 光年，可以反复造"),
 }
 
 
@@ -154,4 +154,6 @@ def project_score(item: str, focus) -> tuple[float, str]:
     if not v:
         return 0.0, ""
     base, fit, _, why = v
+    if item.upper().startswith("PROJECT_LAUNCH_") and "科技" not in focus[:2]:  # 不走科技胜利也能顺手做，但不压过正事
+        base -= 25
     return base + (2 if set(fit) & set(focus) else 0), why

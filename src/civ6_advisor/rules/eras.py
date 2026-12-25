@@ -33,12 +33,9 @@ def golden(sit: Situation) -> bool:
 def _score(sit: Situation, t: str, is_golden: bool) -> tuple[float, str]:
     """给一个着力点打分，返回 (分数, 为什么)。"""
     o, t = sit.overview, t.upper()
-    focus: tuple = ()
-    if sit.civ:
-        from civ6_advisor.civs import profile_for
+    from civ6_advisor.rules.decisions import _focus
 
-        prof = profile_for(sit.civ.civ_type, sit.civ.leader_type)
-        focus = tuple(prof.focus) if prof else ()
+    focus = _focus(sit)
     n = len(sit.cities)
     if is_golden:
         if "INFRASTRUCTURE" in t:
@@ -113,7 +110,7 @@ def monumentality(sit: Situation):
     what = "开拓者" if going < max(st["target"], 8) else "建造者"
     yield Finding(Priority.HIGH, "时代", f"有 {o.faith:.0f} 信仰：直接买{what}",
                   "「雄伟壮丽」黄金时代里，开拓者和建造者能用信仰买，还便宜 30%。时代结束这个机会就没了。",
-                  f"在城市的购买界面切到信仰，买{what}。" + ("首都等产能高的城继续造区域，两边不耽误。" if what == "开拓者" else ""))
+                  f"在城市的购买界面切到信仰，买{what}。" + ("首都等生产力高的城继续造区域，两边不耽误。" if what == "开拓者" else ""))
 
 
 def quick_points(sit: Situation) -> list[tuple[int, str]]:

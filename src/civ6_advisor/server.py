@@ -39,7 +39,7 @@ MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
 CACHE_TTL = 8.0  # 秒；同一次提问里多次调用工具时复用快照
 IDLE_CLOSE = 90.0  # 这么久没人问就先断开：游戏只接受一个连接，别一直占着，让悬浮窗能连
 
-CATEGORIES = ("军事", "城市", "经济", "科技文化", "单位", "外交", "宗教", "时代", "通知")
+CATEGORIES = ("军事", "路线", "城市", "经济", "科技文化", "单位", "外交", "宗教", "时代", "通知")
 
 ADVISOR_PROMPT = """你是一位精通《文明6》的军师，正在实时观察玩家的这局游戏。
 
@@ -118,6 +118,9 @@ async def _situation(fresh: bool = False) -> Situation:
         sit = mock_situation()
     else:
         sit = await collect_situation(await _ready())
+    from civ6_advisor.coach import Tracker
+
+    (Tracker() if MOCK else Tracker.default()).observe(sit)  # 和悬浮窗共用一份记录：选了哪条路线、每回合的产出
     _cache = (time.time(), sit)
     return sit
 
@@ -157,7 +160,7 @@ async def suggest_next_moves(focus: str = "") -> str:
     """本回合最该做的几件事（军师的主入口，每回合先调用这个）。
 
     Args:
-        focus: 可选，只看某一类：军事/城市/经济/科技文化/单位/外交/宗教/时代/通知。留空看全部。
+        focus: 可选，只看某一类：军事/路线/城市/经济/科技文化/单位/外交/宗教/时代/通知。留空看全部。
     """
 
     async def run():
@@ -180,6 +183,27 @@ async def get_situation_brief() -> str:
         sit = await _situation()
         await _ensure_kb_once()
         return report.full_brief(sit, analyze(sit)) + "\n\n" + get_kb().context_for(sit)
+
+    return await _safe(run)
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+async def get_victory_route(kind: str = "") -> str:
+    """胜利路线：现在在第几步、每个目标做到没有、大约第几回合能赢、哪样偏慢、别人快不快。
+
+    Args:
+        kind: 科技/文化/外交/征服/宗教。留空看玩家现在走的那条。
+    """
+
+    async def run():
+        from civ6_advisor import route
+
+        sit = await _situation()
+        if kind and kind not in route.KINDS:
+            return "只有这几条：" + "、".join(route.KINDS)
+        if kind and (why := route.why_not(sit, kind)):
+            return why
+        return route.brief_section(sit, kind) + "\n\n" + report.victory_section(sit)
 
     return await _safe(run)
 

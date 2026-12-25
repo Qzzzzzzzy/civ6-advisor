@@ -44,13 +44,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from civ_mcp.lua._helpers import SENTINEL
-
 from civ6_advisor import autoask, coach, llm, report, steplog, teach, theme
 from civ6_advisor.kb import ensure_game_kb, get_kb
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
 from civ6_advisor.geo import Plot
+from civ6_advisor.guard import TurnBusy
 from civ6_advisor.highlight import Highlighter, focus_plot
 from civ6_advisor.mute import Mutes, key
 from civ6_advisor.production import city_overview, empire_status
@@ -72,7 +71,7 @@ def sit_turn_gap(extras, turn: int) -> int:
 
 
 POLL_SECONDS = 3.0
-NEW_TURN_SETTLE = 4.0  # 新回合稳定几秒后再读取
+NEW_TURN_SETTLE = 3.0  # 轮到玩家后稳定几秒再读取
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
 MAX_FIRST = 5  # 「先做这些」一次最多列几条
 NOTICE_SECONDS = 8  # 操作反馈在状态栏停留多久
@@ -147,6 +146,8 @@ class GameWorker(QObject):
             self._kb_force = False
             if rebuilt:
                 self.notice.emit(f"资料库已建立：{kb.stats()}")
+        except TurnBusy:
+            self._kb_checked = False  # 没导完就结束回合了：下次再来
         except Exception as e:  # noqa: BLE001
             self.notice.emit(f"资料库建立失败：{str(e)[:50]}（只用攻略库）")
 
@@ -225,15 +226,6 @@ class GameWorker(QObject):
         except Exception as e:  # noqa: BLE001
             self.notice.emit(f"地图标记失败：{str(e)[:50]}")
 
-    async def _ingame_ready(self) -> bool:
-        """界面层（InGame）能执行代码且本地玩家有效，才算真正进了对局。"""
-        try:
-            lines = await self._game.conn.execute_write(
-                f'local p = Game.GetLocalPlayer() print("READY|" .. tostring(p)) print("{SENTINEL}")', timeout=5.0)
-        except Exception:  # noqa: BLE001
-            return False
-        return any(ln.startswith("READY|") and ln[6:].lstrip("-").isdigit() and int(ln[6:]) >= 0 for ln in lines)
-
     def _run(self, coro):
         return self._loop.run_until_complete(coro)
 
@@ -249,22 +241,27 @@ class GameWorker(QObject):
             if self._game is None:
                 self._game = ReadOnlyGame(os.environ.get("CIV6_HOST", "127.0.0.1"),
                                           int(os.environ.get("CIV6_PORT", "4318")))
-            ov = self._run(self._game.get_game_overview())
-            turn = ov.turn
-            # 刚进对局时界面可能还没加载完（加载画面、"开始游戏"按钮）：确认界面层可用并稳定几秒后才开始读
+            tick = self._run(self._game.tick())  # 只问第几回合、是不是轮到玩家，几乎没有开销
+            if tick is None:
+                self._ready_since = 0.0
+                self.status.emit("等待进入对局…")
+                return
+            turn, mine = tick
+            # 刚进对局时界面可能还没加载完（加载画面、"开始游戏"按钮）：稳定几秒后才开始读
             if not self._ready_since:
-                if not self._run(self._ingame_ready()):
-                    self.status.emit("等待进入对局…")
-                    return
                 self._ready_since = time.time()
             if time.time() - self._ready_since < FIRST_CONNECT_SETTLE:
                 self.status.emit("已进入对局，稍等几秒再读取…")
                 return
+            if not mine:
+                self._pending_turn = None
+                self.status.emit(f"第 {turn} 回合，其他文明行动中，轮到你再读")
+                return
             if turn != self._last_turn and not self._force:
-                # 回合号刚变时游戏可能还在处理 AI 回合/自动存档，这时大量读取有让游戏崩溃的风险：等几秒再读
+                # 刚轮到玩家时游戏可能还在自动存档、弹窗口：等几秒再读
                 if self._pending_turn != turn:
                     self._pending_turn, self._pending_since = turn, time.time()
-                    self.status.emit(f"第 {turn} 回合，等游戏处理完…")
+                    self.status.emit(f"第 {turn} 回合，马上开始读取…")
                     return
                 if time.time() - self._pending_since < NEW_TURN_SETTLE:
                     return
@@ -272,15 +269,21 @@ class GameWorker(QObject):
                 self.status.emit(f"第 {turn} 回合，读取中…")
                 cached = self._extras
                 fresh = cached is None or sit_turn_gap(cached, turn) >= EXTRAS_EVERY or self._force \
-                    or ov.era_name != self._last_era or cached.ded_allowed > len(cached.ded_active)  # 刚换时代/着力点没选：重新读
+                    or cached.ded_allowed > len(cached.ded_active)  # 着力点还没选：重新读
                 sit = self._run(collect_situation(self._game, extras=True if fresh else cached, lite=self.lite))
-                self._last_era = ov.era_name
+                if not fresh and not self.lite and sit.overview.era_name != self._last_era:  # 刚换时代，缓存作废
+                    sit.extras = self._run(self._game.get_extras(turn))
+                self._last_era = sit.overview.era_name
                 if sit.extras is not None:
                     self._extras = sit.extras
                 self._emit(sit)
                 if self.want_kb:
                     self._ensure_kb(sit)
             self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
+        except TurnBusy:
+            # 玩家在读取途中点了「下一回合」：这次作废，轮到玩家时会重新读
+            self._pending_turn = None
+            self.status.emit("回合结束了，等下次轮到你再读")
         except Exception as e:  # noqa: BLE001
             self._game = None
             self._extras = None
@@ -841,7 +844,7 @@ class Overlay(QWidget, DragMixin):
     def _render_empty(self):
         lay = self.list_layout
         head = {"等待": "正在等你进入对局", "已进入": "已经进入对局，马上开始读", "读取中": "正在读这一回合",
-                "等游戏": "正在读这一回合", "启动中": "正在连接游戏", "出错": "读取出错了"}
+                "马上开始": "正在读这一回合", "其他文明": "等轮到你的回合", "启动中": "正在连接游戏", "出错": "读取出错了"}
         title = next((v for k, v in head.items() if k in self._conn), "还没连上文明6")
         lay.addSpacing(18)
         lay.addWidget(label(title, "h2"))

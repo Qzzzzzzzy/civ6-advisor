@@ -13,8 +13,21 @@ from dataclasses import dataclass, field
 
 from civ_mcp.lua._helpers import SENTINEL
 
+_BY_IMP = {
+    "PASTURE": "HORSES CATTLE SHEEP",
+    "CAMP": "DEER FURS IVORY TRUFFLES HONEY",
+    "PLANTATION": "BANANAS CITRUS COCOA COFFEE COTTON DYES INCENSE OLIVES SILK SPICES SUGAR TEA TOBACCO WINE",
+    "MINE": "IRON NITER COAL ALUMINUM URANIUM COPPER DIAMONDS JADE MERCURY SALT SILVER AMBER",
+    "QUARRY": "STONE GYPSUM MARBLE",
+    "FARM": "WHEAT RICE MAIZE",
+    "FISHING_BOATS": "FISH CRABS PEARLS TURTLES WHALES",
+    "OIL_WELL": "OIL",
+}
+# 资源 → 改良设施（水面上的一律渔船，海上石油是钻井平台）
+RESOURCE_IMPROVEMENT = {f"RESOURCE_{r}": f"IMPROVEMENT_{imp}" for imp, rs in _BY_IMP.items() for r in rs.split()}
+
 FACTS_LUA = (
-    r"""
+    "local RES_IMP = {" + ", ".join(f'{r}="{i}"' for r, i in RESOURCE_IMPROVEMENT.items()) + "}\n" + r"""
 local me = Game.GetLocalPlayer()
 local p = Players[me]
 local techs = p:GetTechs()
@@ -36,16 +49,18 @@ end
 for t in GameInfo.Technologies() do if hasTech(t.TechnologyType) then print("TECH|" .. t.TechnologyType) end end
 for c in GameInfo.Civics() do if hasCivic(c.CivicType) then print("CIVIC|" .. c.CivicType) end end
 
--- 资源 → 通用改良设施（不含其他文明的特色改良）
-local impFor = {}
-for r in GameInfo.Improvement_ValidResources() do
-  local imp = GameInfo.Improvements[r.ImprovementType]
-  if imp and imp.TraitType == nil then
-    impFor[r.ResourceType] = impFor[r.ResourceType] or {}
-    table.insert(impFor[r.ResourceType], imp)
+-- 资源 → 改良设施：用写死的对照表（RES_IMP）。
+-- 不要遍历 GameInfo.Improvement_ValidResources()：civ6-mcp 实测它会让游戏以 EXCEPTION_ACCESS_VIOLATION 崩溃
+local function impOf(ri, plot)
+  local t = RES_IMP[ri.ResourceType]
+  if t == nil then return nil end
+  if plot:IsWater() then
+    t = (ri.ResourceType == "RESOURCE_OIL") and "IMPROVEMENT_OFFSHORE_OIL_RIG" or "IMPROVEMENT_FISHING_BOATS"
   end
+  return GameInfo.Improvements[t]
 end
-local pres = p:GetResources()
+-- 战略资源要研究出对应科技才看得见
+local function seenRes(ri) return hasTech(ri.PrereqTech) and hasCivic(ri.PrereqCivic) end
 local seen = {}
 for _, city in p:GetCities():Members() do
   local cname = Locale.Lookup(city:GetName()):gsub("|", "/")
@@ -57,18 +72,11 @@ for _, city in p:GetCities():Members() do
       local rt = plot:GetResourceType()
       if rt >= 0 and plot:GetImprovementType() < 0 and plot:GetDistrictType() < 0 then
         local ri = GameInfo.Resources[rt]
-        local visible = true
-        if ri then
-          local ok, v = pcall(function() return pres:IsResourceVisible(ri.Hash) end)
-          if ok then visible = v end
-        end
-        if ri and visible then
+        if ri and seenRes(ri) then
           local best, bestOk, bestReq = "", false, ""
-          for _, imp in ipairs(impFor[ri.ResourceType] or {}) do
-            local ok = hasTech(imp.PrereqTech) and hasCivic(imp.PrereqCivic)
-            if best == "" or (ok and not bestOk) then
-              best, bestOk, bestReq = imp.ImprovementType, ok, (imp.PrereqTech or imp.PrereqCivic or "")
-            end
+          local imp = impOf(ri, plot)
+          if imp then
+            best, bestOk, bestReq = imp.ImprovementType, hasTech(imp.PrereqTech) and hasCivic(imp.PrereqCivic), (imp.PrereqTech or imp.PrereqCivic or "")
           end
           print("RES|" .. cname .. "|" .. plot:GetX() .. "|" .. plot:GetY() .. "|" .. ri.ResourceType .. "|" ..
                 (ri.ResourceClassType or "") .. "|" .. best .. "|" .. bestReq .. "|" .. (bestOk and "1" or "0"))
@@ -100,12 +108,9 @@ for _, city in p:GetCities():Members() do
         local rt = plot:GetResourceType()
         if rt >= 0 then
           local ri = GameInfo.Resources[rt]
-          if ri then  -- 还没研究出来的资源玩家看不见，不能算进去
-            local okV, v = pcall(function() return pres:IsResourceVisible(ri.Hash) end)
-            if okV and not v then ri = nil end
-          end
-          local imps = ri and impFor[ri.ResourceType]
-          if imps and imps[1] then add("RES_" .. imps[1].ImprovementType) end
+          if ri and not seenRes(ri) then ri = nil end  -- 还没研究出来的资源玩家看不见，不能算进去
+          local imp = ri and impOf(ri, plot)
+          if imp then add("RES_" .. imp.ImprovementType) end
           if ri then add(ri.ResourceClassType or "RESOURCECLASS_BONUS") end
         end
       end)
@@ -113,19 +118,9 @@ for _, city in p:GetCities():Members() do
   end end
 end
 for k, n in pairs(cnt) do print("TERR|" .. k .. "|" .. n) end
--- 能砍出生产力的地貌/资源（树林、雨林、石头…）：城市、坐标、基础产量、缺的科技
+-- 能砍出生产力的地貌（树林、雨林）：城市、坐标、基础产量、缺的科技
 pcall(function()
-  local removes, harvests = {}, {}
-  pcall(function()
-    for r in GameInfo.Feature_Removes() do
-      if r.YieldType == "YIELD_PRODUCTION" then removes[r.FeatureType] = r.Yield end
-    end
-  end)
-  pcall(function()
-    for r in GameInfo.Resource_Harvests() do
-      if r.YieldType == "YIELD_PRODUCTION" then harvests[r.ResourceType] = {r.Amount, r.PrereqTech} end
-    end
-  end)
+  local removes = {FEATURE_FOREST = 20, FEATURE_JUNGLE = 10}  -- 砍掉给的基础生产力
   local n = 0
   for _, city in p:GetCities():Members() do
     local cname = Locale.Lookup(city:GetName()):gsub("|", "/")
@@ -144,12 +139,6 @@ pcall(function()
             n = n + 1
             print("CHOP|" .. cname .. "|" .. plot:GetX() .. "|" .. plot:GetY() .. "|" .. f.FeatureType .. "|"
                   .. removes[f.FeatureType] .. "|" .. (hasTech(f.RemoveTech) and 1 or 0))
-          end
-          local r = plot:GetResourceType() >= 0 and GameInfo.Resources[plot:GetResourceType()] or nil
-          if r and harvests[r.ResourceType] then
-            n = n + 1
-            print("CHOP|" .. cname .. "|" .. plot:GetX() .. "|" .. plot:GetY() .. "|" .. r.ResourceType .. "|"
-                  .. harvests[r.ResourceType][1] .. "|" .. (hasTech(harvests[r.ResourceType][2]) and 1 or 0))
           end
         end
       end

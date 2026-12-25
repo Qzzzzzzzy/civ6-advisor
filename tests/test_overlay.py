@@ -204,3 +204,57 @@ def test_launcher_builds(app, tmp_path, monkeypatch):
     w.refresh_checks()
     assert w.btn_start.text() == "打开军师"
     w.timer.stop()
+
+
+def test_worker_waits_for_the_players_turn(app, monkeypatch):
+    """不是玩家回合时不读；轮到玩家、稳定几秒后读一次；读到一半结束回合就作废重来。"""
+    from civ6_advisor.guard import TurnBusy
+
+    now = [1000.0]
+    monkeypatch.setattr(ov.time, "time", lambda: now[0])
+    monkeypatch.setattr(ov.coach.Tracker, "default", classmethod(lambda cls: ov.coach.Tracker()))
+    w = ov.GameWorker()
+    w._loop = ov.asyncio.new_event_loop()
+    state = {"tick": (68, True), "reads": 0, "busy": False}
+
+    class Game:
+        async def tick(self):
+            return state["tick"]
+
+    async def collect(game, extras=True, lite=False):
+        state["reads"] += 1
+        if state["busy"]:
+            raise TurnBusy
+        sit = mock_situation()
+        sit.overview.turn = state["tick"][0]
+        return sit
+
+    monkeypatch.setattr(ov, "collect_situation", collect)
+    w._game = Game()
+    said, got = [], []
+    w.status.connect(said.append)
+    w.updated.connect(lambda s, f: got.append(s.overview.turn))
+
+    def tick(sec=3.0):
+        now[0] += sec
+        w._tick()
+
+    state["tick"] = None
+    tick()
+    assert "等待进入对局" in said[-1]
+    state["tick"] = (68, True)
+    for _ in range(6):
+        tick()
+    assert got == [68]
+    state["tick"] = (69, False)
+    for _ in range(3):
+        tick()
+    assert state["reads"] == 1 and "其他文明" in said[-1]
+    state["tick"], state["busy"] = (69, True), True
+    tick(), tick()
+    assert "回合结束了" in said[-1] and w._game is not None  # 连接还在
+    state["busy"] = False
+    for _ in range(3):
+        tick()
+    assert got == [68, 69]
+    w._loop.close()

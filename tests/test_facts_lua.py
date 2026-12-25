@@ -29,9 +29,6 @@ GameInfo = {
   Terrains = tbl({{TerrainType="TERRAIN_DESERT"}, {TerrainType="TERRAIN_GRASS"}}, "TerrainType"),
   Features = tbl({{FeatureType="FEATURE_FOREST"}}, "FeatureType"),
 }
-local ivr = {{ImprovementType="IMPROVEMENT_PASTURE", ResourceType="RESOURCE_SHEEP"},
-             {ImprovementType="IMPROVEMENT_QUARRY", ResourceType="RESOURCE_STONE"}}
-GameInfo.Improvement_ValidResources = function() local i = 0 return function() i = i + 1 return ivr[i] end end
 Locale = {Lookup = function(s) return s end}
 local researched = {[1] = true}  -- TECH_MINING
 local function mkplot(x, y)
@@ -42,6 +39,7 @@ local function mkplot(x, y)
   function p:GetOwner() if math.abs(self.x - 10) <= 1 and math.abs(self.y - 10) <= 1 then return 0 end return -1 end
   function p:GetResourceType() if self.x == 11 and self.y == 10 then return 0 elseif self.x == 9 and self.y == 10 then return 1 end return -1 end
   function p:GetImprovementType() return -1 end
+  function p:IsWater() return false end
   function p:GetDistrictType() if self.x == 9 and self.y == 9 then return 1 end return -1 end
   function p:GetTerrainType() if self.x < 10 then return 0 end return 1 end
   function p:IsHills() return self.y == 11 end

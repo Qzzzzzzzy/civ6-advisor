@@ -80,6 +80,7 @@ def fake_game_data() -> dict:
         lines = list(lua.eval("_out").values())
         assert lines[-1] == "---END---" or "END" in lines[-1]
         gamedb.parse_lines(lines, data)
+    gamedb.link_improvements(data)
     return data
 
 
@@ -153,7 +154,7 @@ def test_dump_paginated_matches_full():
     lua.execute(FAKE_DB)
 
     class FakeConn:
-        async def execute_read(self, code, timeout=30.0):
+        async def execute_write(self, code, timeout=30.0):
             lua.execute("_out = {}")
             lua.execute(code)
             return list(lua.eval("_out").values())

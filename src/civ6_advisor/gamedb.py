@@ -116,7 +116,7 @@ each(GameInfo.Improvements, function(r)
   emit("IMPROVEMENT", r.ImprovementType, r.Name, r.Description, kv({{"tech", r.PrereqTech},
     {"civic", r.PrereqCivic}, {"trait", r.TraitType}, {"housing", r.Housing}}))
 end)
-each(GameInfo.Improvement_ValidResources, function(r) rel("IMPROVES", r.ImprovementType, r.ResourceType) end)
+-- 资源和改良的对应关系不在这里读：遍历 Improvement_ValidResources 会让游戏崩溃，见 dump()
 each(GameInfo.Resources, function(r)
   emit("RESOURCE", r.ResourceType, r.Name, "", kv({{"class", r.ResourceClassType}, {"tech", r.PrereqTech}}))
 end)
@@ -192,6 +192,14 @@ def parse_lines(lines: list[str], out: dict) -> None:
             out["rels"].append([parts[1], parts[2], parts[3]])
 
 
+def link_improvements(out: dict) -> None:
+    """资源用什么改良：用对照表补上（不从游戏里遍历那张会崩溃的表）。"""
+    from civ6_advisor.facts import RESOURCE_IMPROVEMENT
+
+    have = {e["type"] for e in out["entries"]}
+    out["rels"] += [["IMPROVES", imp, res] for res, imp in RESOURCE_IMPROVEMENT.items() if res in have and imp in have]
+
+
 async def dump(conn, progress=None) -> dict:
     """逐表导出。progress(表名) 用来更新界面状态。"""
     out: dict = {"version": 1, "built_at": time.time(), "entries": [], "rels": []}
@@ -202,13 +210,14 @@ async def dump(conn, progress=None) -> dict:
         while True:
             if progress:
                 progress(name if lo == 0 else f"{name} {lo}+")
-            lines = await conn.execute_read(build_table_lua(name, lo, lo + PAGE_ROWS), timeout=30.0)
+            lines = await conn.execute_write(build_table_lua(name, lo, lo + PAGE_ROWS), timeout=30.0)
             parse_lines(lines, out)
             total = next((int(ln[4:]) for ln in lines if ln.startswith("KBN|") and ln[4:].isdigit()), 0)
             lo += PAGE_ROWS
             await asyncio.sleep(0.2)  # 给游戏喘口气
             if total <= lo:
                 break
+    link_improvements(out)
     return out
 
 

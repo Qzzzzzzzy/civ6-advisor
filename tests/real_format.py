@@ -6,6 +6,7 @@
 from civ_mcp import lua as lq
 
 from civ6_advisor.game import ReadOnlyGame
+from civ6_advisor.guard import BUSY, GUARD_LUA
 
 CITY = "{id}|{name}|{xy}|{pop}|10.0|{prod}|6.0|5.0|3.0|1.0|{housing}|{am}|{grow}|{item}|{left}|28|200/200|0/0|{targets}||{dist}|100.0|100.0|{loy}|{flip}|3.0|5.0|20||{gar}"
 
@@ -88,7 +89,7 @@ MARKS = [("UPROMO|", "precise"), ("DEDCH", "extras"), ("TERR|", "facts"), ("csTy
          ("CIVCITIES|", "diplomacy"), ("NOTIF|", "notifications"), ("RIVAL|", "rivals"), ("AVAIL|", "policies"),
          ("GOV_PROMO|", "governors"), ("UNIQ|", "identity"), ("BELIEF_CLASS_PANTHEON", "pantheon"),
          ('print("UNITS:")', "production"), ("SETTLE|", "settle"), ("DPLOT|", "district"),
-         ("UNIT_MILITARY_ENGINEER", "units")]
+         ("local uid = u:GetID()", "units")]
 
 
 class FakeConn:
@@ -105,7 +106,14 @@ class FakeConn:
             raise TimeoutError(key)
         return list(self.data[key])
 
+    my_turn = True
+
     async def execute_read(self, code, *a, **kw):
+        if GUARD_LUA in code and not self.my_turn:
+            return [BUSY]
+        if "TICK|" in code:
+            return [f"TICK|0|60|{int(self.my_turn)}"]
+        assert GUARD_LUA in code, "有查询没经过回合检查"
         return self._answer(code)
 
     execute_write = execute_read
@@ -114,6 +122,7 @@ class FakeConn:
 def fake_game(data=None, broken=()) -> ReadOnlyGame:
     g = ReadOnlyGame()
     g._gs.conn = FakeConn(data, broken)
+    g._attach()
     return g
 
 

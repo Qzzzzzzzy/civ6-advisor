@@ -52,7 +52,7 @@ def test_readonly_game_logs_method_names(sl, monkeypatch):
     async def fake(*a, **kw):
         return "ok"
 
-    monkeypatch.setattr(g._gs, "get_units", fake)
-    assert asyncio.run(g.get_units()) == "ok"
+    monkeypatch.setattr(g._gs, "get_diplomacy", fake)
+    assert asyncio.run(g.get_diplomacy()) == "ok"
     with pytest.raises(AttributeError):
         g.end_turn  # noqa: B018  白名单外的方法

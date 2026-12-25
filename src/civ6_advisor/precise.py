@@ -43,7 +43,8 @@ end)
 pcall(function()
   for _, u in p:GetUnits():Members() do
     pcall(function()
-      if u:GetX() ~= -9999 then
+      local info = GameInfo.Units[u:GetType()]  -- 只问战斗单位：间谍在某些状态下会让这类接口崩溃
+      if u:GetX() ~= -9999 and info and (info.Combat or 0) > 0 then
         local ok, res = UnitManager.CanStartCommand(u, UnitCommandTypes.PROMOTE, true, true)
         local list = ok and res and res[UnitCommandResults.PROMOTIONS]
         if list and #list > 0 then print("UPROMO|" .. u:GetID()) end

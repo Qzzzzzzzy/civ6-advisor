@@ -18,6 +18,7 @@ from civ_mcp.game_state import GameState
 from civ6_advisor.civ_info import CIV_IDENTITY_LUA, CivIdentity, parse_identity
 from civ6_advisor.extras import EXTRAS_LUA, Extras, parse_extras
 from civ6_advisor.facts import FACTS_LUA, EmpireFacts, parse_facts
+from civ6_advisor.guard import TICK_LUA, TurnBusy, install, parse_tick
 from civ6_advisor.precise import PRECISE_LUA, Precise, normalize, parse_precise
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,17 @@ def cities_query() -> str:
     return lua
 
 
+def units_query() -> str:
+    """单位查询：去掉对每个改良设施逐一试探的那两段。
+
+    上游的提交记录写明：反复调用 CanStartOperation 会弄坏引擎状态，结束回合时闪退；军师也用不到那些结果。
+    """
+    lua = lq.build_units_query()
+    for unit in ("UNIT_BUILDER", "UNIT_MILITARY_ENGINEER"):
+        lua = lua.replace(f'if ut == "{unit}" and u:GetMovesRemaining() > 0 then', "if false then")
+    return lua
+
+
 class ReadOnlyGame:
     """GameState 的只读包装。访问白名单外的方法会直接报错。"""
 
@@ -71,6 +83,14 @@ class ReadOnlyGame:
 
         self._gs = GameState(GameConnection(host, port))
         steplog.instrument(self._gs.conn)  # 每次读取都记日志，游戏崩溃时能定位是哪一步
+        self._attach()
+
+    def _attach(self) -> None:
+        install(self._gs.conn)  # 不是玩家回合时一律不读
+
+    async def tick(self) -> tuple[int, bool] | None:
+        """第几回合、是不是轮到玩家。轮询只用这个，不扫地图。还没进对局返回 None。"""
+        return parse_tick(await self._gs.conn._civ6_raw_write(TICK_LUA, timeout=5.0))
 
     @property
     def conn(self) -> GameConnection:
@@ -81,14 +101,14 @@ class ReadOnlyGame:
         from civ6_advisor.steplog import step
 
         with step("读文明和领袖能力"):
-            return parse_identity(await self._gs.conn.execute_read(CIV_IDENTITY_LUA, timeout=8.0))
+            return parse_identity(await self._gs.conn.execute_write(CIV_IDENTITY_LUA, timeout=8.0))
 
     async def get_facts(self) -> EmpireFacts:
         """已研究科技/市政 + 领土内可见资源的改良状态（固定的只读查询）。"""
         from civ6_advisor.steplog import step
 
         with step("读科技市政/资源/地形统计"):
-            return parse_facts(await self._gs.conn.execute_read(FACTS_LUA, timeout=8.0))
+            return parse_facts(await self._gs.conn.execute_write(FACTS_LUA, timeout=8.0))
 
     async def get_extras(self, turn: int = 0) -> Extras:
         """贸易路线、大人物、战略资源、奢侈品、交易到期（固定的只读查询，InGame 环境）。"""
@@ -109,6 +129,12 @@ class ReadOnlyGame:
 
         with step("get_cities"):
             return lq.parse_cities_response(await self._gs.conn.execute_write(cities_query()))
+
+    async def get_units(self) -> list[lq.UnitInfo]:
+        from civ6_advisor.steplog import step
+
+        with step("get_units"):
+            return lq.parse_units_response(await self._gs.conn.execute_write(units_query()))
 
     async def get_precise(self) -> Precise:
         """宜居度净值、可晋升单位、万神殿价格、总督可升头衔（固定的只读查询，InGame 环境）。"""
@@ -179,6 +205,8 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
     async def grab(attr: str, coro_fn, transform=lambda x: x):
         try:
             setattr(sit, attr, transform(await coro_fn()))
+        except TurnBusy:
+            raise
         except Exception as e:  # noqa: BLE001
             log.warning("采集 %s 失败: %s", attr, e)
             sit.errors.append(f"{attr}: {e}")
@@ -200,6 +228,8 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
     precise = None
     try:
         precise = await game.get_precise()
+    except TurnBusy:
+        raise
     except Exception as e:  # noqa: BLE001
         log.warning("采集 precise 失败: %s", e)
         sit.errors.append(f"precise: {e}")
@@ -220,6 +250,8 @@ async def collect_situation(game: ReadOnlyGame, extras: bool | Extras | None = T
         if c is not None:
             try:
                 sit.production_options[c.city_id] = await game.list_city_production(c.city_id)
+            except TurnBusy:
+                raise
             except Exception as e:  # noqa: BLE001
                 sit.errors.append(f"production_options[{c.name}]: {e}")
     if lite:
@@ -253,6 +285,8 @@ async def _district_spots(game, sit: "Situation") -> None:
         n += 1
         try:
             res = await game.get_district_advisor(c.city_id, d)
+        except TurnBusy:
+            raise
         except Exception as e:  # noqa: BLE001
             sit.errors.append(f"district_advisor[{c.name}]: {e}")
             continue

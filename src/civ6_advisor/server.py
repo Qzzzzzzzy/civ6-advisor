@@ -24,6 +24,7 @@ from civ_mcp import narrate as nr
 from mcp.server.fastmcp import FastMCP
 
 from civ6_advisor import report
+from civ6_advisor.guard import TurnBusy
 from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
 from civ6_advisor.names import unit_cn
 from civ6_advisor.rules import analyze
@@ -81,6 +82,8 @@ async def _situation(fresh: bool = False) -> Situation:
 
 def _friendly_error(e: Exception) -> str:
     msg = str(e)
+    if isinstance(e, TurnBusy):
+        return msg + "。"
     if isinstance(e, ConnectionError) or "connect" in msg.lower():
         return (
             "连不上文明6。请检查：\n"
@@ -375,7 +378,11 @@ async def _cli_watch(interval: float = 3.0) -> None:
             if MOCK:
                 ov_turn = (await _situation(fresh=True)).overview.turn
             else:
-                ov_turn = (await _get_game().get_game_overview()).turn
+                tick = await _get_game().tick()
+                if tick is None or not tick[1]:
+                    await asyncio.sleep(interval)
+                    continue
+                ov_turn = tick[0]
             if ov_turn != last_turn:
                 last_turn = ov_turn
                 sit = await _situation(fresh=True)

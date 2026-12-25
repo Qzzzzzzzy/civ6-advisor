@@ -23,6 +23,7 @@ local function rows(list, key)
   return setmetatable(t, {__call = function() local i = 0 return function() i = i + 1 return list[i] end end})
 end
 GameInfo = {
+  Units = {[1] = {Combat = 20}},
   Governors = rows({{GovernorType="GOV_A", Hash=1}, {GovernorType="GOV_B", Hash=2}}, "GovernorType"),
   GovernorPromotionSets = rows({{GovernorType="GOV_A", GovernorPromotion="BASE"}, {GovernorType="GOV_A", GovernorPromotion="L1"},
                                 {GovernorType="GOV_A", GovernorPromotion="L2"}}, "x"),
@@ -30,7 +31,7 @@ GameInfo = {
   GovernorPromotionPrereqs = rows({{GovernorPromotionType="L1", PrereqGovernorPromotion="BASE"},
                                    {GovernorPromotionType="L2", PrereqGovernorPromotion="L1"}}, "x"),
 }
-local function unit(id, promo) return {GetX=function() return 1 end, GetID=function() return id end, promo=promo} end
+local function unit(id, promo) return {GetX=function() return 1 end, GetID=function() return id end, GetType=function() return 1 end, promo=promo} end
 UnitCommandTypes = {PROMOTE = 7}
 UnitCommandResults = {PROMOTIONS = 3}
 UnitManager = {CanStartCommand = function(u, cmd) return u.promo, {[3] = u.promo and {11} or {}} end}

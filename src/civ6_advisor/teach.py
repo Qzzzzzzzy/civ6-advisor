@@ -76,7 +76,7 @@ LESSONS: list[Lesson] = [
            "宜居度为负时城市减产，严重时出现叛军。改良奢侈品、娱乐区、部分政策卡和信条都能加宜居度。",
            lambda s, f: any(c.amenities <= 0 and c.population >= 3 for c in s.cities)),
     Lesson("loyalty", "忠诚度：城市会不会叛变",
-           "附近别国的大城会拉低你城市的忠诚度，降到 0 城市会叛变。派总督、驻军（配合政策卡）、提高宜居度都能稳住。",
+           "附近别国的大城会拉低你城市的忠诚度，降到 0 城市会叛变。派总督（+8）最有效，提高宜居度、纪念碑也有用；光驻军没用，要配政策卡。",
            lambda s, f: any((c.loyalty_per_turn or 0) < 0 for c in s.cities)),
     Lesson("era", "时代分：黄金时代和黑暗时代",
            "完成「历史性时刻」（第一个建某区域、发现自然奇观、遇到新文明等）会得时代分。"

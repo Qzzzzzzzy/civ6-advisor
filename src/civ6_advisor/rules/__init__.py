@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from civ6_advisor.game import Situation
-from civ6_advisor.rules import chop, cities, decisions, empire, eras, extras, military, playstyle, rivals, wonders  # noqa: F401  注册规则
+from civ6_advisor.rules import chop, cities, decisions, empire, eras, extras, guide_tips, military, playstyle, rivals, wonders  # noqa: F401  注册规则
 from civ6_advisor.rules.base import RULES, Finding, Priority, game_phase
 
 log = logging.getLogger(__name__)

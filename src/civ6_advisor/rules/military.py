@@ -131,6 +131,27 @@ def _threatened_by(sit: Situation, city, owner_id: int) -> bool:
                for t in sit.threats)
 
 
+def _attack_plan(sit: Situation) -> str:
+    """能打的时候怎么打：看手上缺什么（规则见 knowledge/topics/war.md）。"""
+    kinds = [u.unit_type.upper() for u in sit.units]
+    siege = sum(any(k in t for k in ("CATAPULT", "TREBUCHET", "BOMBARD", "ARTILLERY", "BOMBER")) for t in kinds)
+    support = any("BATTERING_RAM" in t or "SIEGE_TOWER" in t for t in kinds)
+    ranged = sum(1 for u in sit.units if u.ranged_strength > 0)
+    melee = sum(1 for u in sit.units if u.combat_strength > 0 and u.ranged_strength <= 0 and "SCOUT" not in u.unit_type.upper())
+    tips = []
+    if melee < 2:
+        tips.append("近战至少补到 2 个：只有近战和骑兵能走进城市占领")
+    if ranged < 3:
+        tips.append(f"远程补到 3 个左右（现在 {ranged} 个）再推进")
+    if not siege and not support:
+        tips.append("没有攻城手段：先挑没城墙的城打；有城墙的要带攻城锤、攻城塔或投石车，近战打城墙只有 15% 伤害")
+    elif support:
+        tips.append("攻城锤/塔贴着市中心，再用近战打")
+    if not tips:
+        tips.append("兵种够了：先拆城墙，再把城四面围住让它不回血，最后近战进城")
+    return "；".join(tips) + "。"
+
+
 @rule
 def war_balance(sit: Situation):
     my_mil, same = my_military(sit)
@@ -152,7 +173,7 @@ def war_balance(sit: Situation):
                 "外交",
                 f"正在与 {civ.civ_name} 交战",
                 f"对方军力约 {civ.military_strength}，我方{'约 ' if same else '单位战力合计约 '}{my_mil}。",
-                "兵力不吃亏，可以考虑集中兵力拿下对方边境城市。",
+                _attack_plan(sit),
             )
 
 

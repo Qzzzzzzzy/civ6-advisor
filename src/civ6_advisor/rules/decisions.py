@@ -500,6 +500,28 @@ CS_FOR_FOCUS = {"科技": "Scientific", "文化": "Cultural", "宗教": "Religio
                 "奇观": "Industrial", "征服": "Militaristic"}
 
 
+# 宗主加成特别值得抢的城邦：名字（中/英）→ (适合的路线，空 = 都适合, 加分, 说明)。来自 CivFanatics 城邦投票帖
+CS_STAR = {
+    ("博洛尼亚", "Bologna"): ((), 8, "宗主加成很强：区域有建筑就多给伟人点"),
+    ("奥克兰", "Auckland"): (("海洋",), 8, "宗主后浅海格子 +1 生产力"),
+    ("桑给巴尔", "Zanzibar"): ((), 7, "宗主送两种独有奢侈品，宜居度大涨"),
+    ("埃里温", "Yerevan"): (("宗教",), 8, "宗主后使徒可以任选晋升"),
+    ("卡霍基亚", "Cahokia"): ((), 6, "宗主解锁给金币、住房、宜居度的改良"),
+    ("日内瓦", "Geneva"): (("科技",), 8, "宗主后没有战争时全国科技 +15%"),
+    ("南马都尔", "Nan Madol"): (("文化", "海洋"), 7, "宗主后沿海区域和奇观 +2 文化"),
+    ("布鲁塞尔", "Brussels"): (("奇观", "文化"), 7, "宗主后造奇观 +15%"),
+    ("喀布尔", "卡布尔", "Kabul"): (("征服",), 6, "宗主后主动进攻经验翻倍"),
+    ("阿卡德", "Akkad"): (("征服",), 7, "宗主后近战对城墙满伤害"),
+}
+
+
+def _cs_star(name: str, focus) -> tuple[int, str]:
+    for names, (fit, bonus, why) in CS_STAR.items():
+        if any(n.lower() == name.lower() for n in names):
+            return (bonus, why) if not fit or set(fit) & set(focus) else (0, "")
+    return 0, ""
+
+
 @rule
 def envoy_advice(sit: Situation):
     e = sit.envoys
@@ -517,6 +539,10 @@ def envoy_advice(sit: Situation):
         if cs.city_state_type in want:
             sc += 12
             notes.append(f"{typ}型，合你的路线")
+        star, why = _cs_star(cs.name, focus)
+        if star:
+            sc += star
+            notes.append(why)
         n = cs.envoys_sent
         nxt = 1 if n < 1 else 3 if n < 3 else 6 if n < 6 else n + 1
         need = nxt - n

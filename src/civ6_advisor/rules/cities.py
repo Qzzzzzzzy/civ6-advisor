@@ -121,6 +121,33 @@ def amenities(sit: Situation):
             )
 
 
+def _loyalty_fix(sit: Situation, c) -> str:
+    """按每回合缺口算哪几招够用（数值见 knowledge/topics/loyalty_religion.md）。"""
+    need = -c.loyalty_per_turn
+    steps: list[tuple[float, str]] = []
+    g = sit.governors
+    has_gov = bool(g and any(a.assigned_city_id == c.city_id for a in g.appointed))
+    if g is not None and not has_gov:
+        steps.append((8, "派一个总督过来（哪个都行，+8）"))
+    if c.amenities < 0:
+        steps.append((3 if c.amenities > -3 else 6, "把宜居度补到 0 以上"))
+    if c.food_surplus < 0:
+        steps.append((4, "先别让它饿肚子"))
+    if not any("MONUMENT" in b.upper() for b in c.buildings or []):
+        steps.append((1, "造纪念碑（+1）"))
+    steps.append((2, "驻军并插「边防军」政策卡（+2，光驻军没用）"))
+    use, got = [], 0.0
+    for v, t in steps:
+        use.append(t)
+        got += v
+        if got >= need:
+            break
+    text = "、".join(use) + "。"
+    if got >= need:
+        return text + f"加起来约 +{got:.0f}，够补上缺口。"
+    return text + f"加起来约 +{got:.0f}，还不够：再用国内商路送粮长人口，或者在旁边再建一座城互相支撑。"
+
+
 @rule
 def loyalty(sit: Situation):
     for c in sit.cities:
@@ -133,7 +160,7 @@ def loyalty(sit: Situation):
                 f"{c.name} 忠诚度在下降",
                 f"忠诚度 {c.loyalty:.0f}/{c.loyalty_max:.0f}，每回合 {c.loyalty_per_turn:+.1f}"
                 + (f"，约 {flip} 回合后倒戈。" if flip else "。"),
-                "派总督过去（阿玛尼最有效），驻扎军队，提升宜居度，或者造纪念碑。",
+                _loyalty_fix(sit, c),
                 c.city_id,
             )
 

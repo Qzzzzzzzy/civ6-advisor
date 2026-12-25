@@ -98,7 +98,7 @@ def test_base_game_without_eras_is_quiet():
 
 def test_lite_mode_reads_less():
     class Fake:
-        skips = ()
+        skips, conn, heavy = (), None, {}
 
         def __init__(self):
             self.calls, self._slow = [], {}

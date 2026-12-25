@@ -26,7 +26,7 @@ from civ6_advisor.guard import Tick, TurnBusy, parse_tick
 from civ6_advisor.link import GameLink, GameSlow, NotInGame, Unanswered, WrongState
 from civ6_advisor.names import is_idle
 from civ6_advisor.precise import PRECISE_LUA, Precise, normalize, parse_precise
-from civ6_advisor.skips import Skips
+from civ6_advisor.skips import ESSENTIAL, Skips
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,7 @@ READ_ONLY_METHODS = {
     "get_names": "名字",
 }
 
+TOO_SLOW = 2.5  # 哪一项两次都让游戏停这么多秒，就不值得读了
 EXPLORE_EVERY = 10  # 探索度每几回合算一次（要扫地图）
 SLOW_EVERY = 3  # 对手情报、商路伟人交易每几回合读一次
 
@@ -70,6 +71,7 @@ class ReadOnlyGame:
         self._gs = GameState(conn or GameLink(host, port))
         self.skips = skips if skips is not None else Skips.default()
         self._plain: set[str] = set()  # 军师自己的查询在这个游戏版本里跑不通，改用 civ6-mcp 的
+        self.heavy: dict[str, int] = {}  # 读得太慢的那几项 → 慢了几次。只管这次运行
         self.last_tick: Tick | None = None
         self.epoch = 0  # 换一局加一
         self.sig = ""  # 游戏版本、语言、几张表的行数，见 gamenames.py
@@ -302,6 +304,11 @@ class _Grab:
 
     def skip(self, method: str) -> bool:
         label = READ_ONLY_METHODS[method]
+        if getattr(self.game, "heavy", {}).get(label, 0) >= 2:
+            note = f"{label}：每次读都会让游戏停好几秒，这次运行不读它了"
+            if note not in self.sit.errors:
+                self.sit.errors.append(note)
+            return True
         if label not in getattr(self.game, "skips", ()):
             return False
         if label not in self.sit.skipped:
@@ -314,14 +321,25 @@ class _Grab:
             return None
         errors, pre = self.sit.errors, READ_ONLY_METHODS[method] + "："
         errors[:] = [e for e in errors if not e.startswith(pre)] if method != "list_city_production" else errors
+        conn = getattr(self.game, "conn", None)
         try:
-            return await (fetch or getattr(self.game, method))()
+            if conn is not None:
+                conn.last_cost = 0.0  # 沿用上次的那几项没有真的去读
+            val = await (fetch or getattr(self.game, method))()
+            if conn is not None:
+                self._weigh(READ_ONLY_METHODS[method], conn.last_cost)
+            return val
         except (TurnBusy, GameSlow, ConnectionError):
             raise
         except Exception as e:  # noqa: BLE001
             log.warning("采集 %s 失败: %s", method, e)
             errors.append(f"{pre}{e}")
             return None
+
+    def _weigh(self, label: str, cost: float) -> None:
+        """这一项让游戏停了多久。偶尔慢一次不算，两次都慢以后就不读了。"""
+        if cost > TOO_SLOW and label not in ESSENTIAL:
+            self.game.heavy[label] = self.game.heavy.get(label, 0) + 1
 
     async def put(self, attr: str, method: str, fetch=None, pick=lambda v: v) -> None:
         v = await self.get(method, fetch)

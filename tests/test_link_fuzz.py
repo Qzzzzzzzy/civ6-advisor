@@ -17,7 +17,7 @@ _game = None  # 建一局假游戏要几十毫秒，大家共用
 @pytest.fixture(autouse=True)
 def quick(monkeypatch, tmp_path):
     monkeypatch.setattr(steplog, "_write", lambda line: None)
-    for k, v in {"QUERY_TIMEOUT": .12, "ASK_TIMEOUT": .12, "LATE_WAIT": .05, "BYE_WAIT": .3, "STUCK_SECONDS": .4, "HUNG_SECONDS": .3,
+    for k, v in {"QUERY_TIMEOUT": .12, "READ_TIMEOUT": .12, "ASK_TIMEOUT": .12, "LATE_WAIT": .05, "BYE_WAIT": .3, "STUCK_SECONDS": .4, "HUNG_SECONDS": .3,
                  "CORE_WAIT": .3, "ERR_GRACE": .05, "GAP_MIN": 0, "GAP_MAX": .001, "MENU_GAP_MIN": .01, "PING_AFTER": .2}.items():
         monkeypatch.setattr(lk, k, v)
     monkeypatch.setenv("CIV6_ADVISOR_HOME", str(tmp_path))

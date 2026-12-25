@@ -126,6 +126,44 @@ def test_waits_a_moment_when_the_core_is_busy(monkeypatch):
         asyncio.run(g.get_units())
 
 
+def test_a_busy_flag_that_never_clears_is_ignored(monkeypatch):
+    """万一某个版本的标志总说自己在忙：等到头两次以后不再理它，不能一直读不到。"""
+    from civ6_advisor import link
+
+    monkeypatch.setattr(link, "CORE_WAIT", 0.0)
+    g = fake_game()
+    conn = g._gs.conn
+    asyncio.run(g.tick())
+    conn.core_busy = 10**6
+    for _ in range(2):
+        with pytest.raises(CoreBusy):
+            asyncio.run(g.get_units())
+    assert len(asyncio.run(g.get_units())) == 3
+    conn.core_busy = 0
+    asyncio.run(g.tick())
+    assert conn.flags == set()
+
+
+def test_a_read_that_freezes_the_game_is_dropped():
+    """哪一项两次都让游戏停好几秒，这次运行就不再读它。"""
+    g = fake_game()
+    conn = g._gs.conn
+    answer = conn._answer
+
+    def slow(code):
+        out = answer(code)
+        conn.last_cost = 4.0 if conn.sent[-1][0] in ("diplomacy", "cities") else 0.02
+        return out
+
+    conn._answer = slow
+    for _ in range(2):
+        assert asyncio.run(collect_situation(g)).diplomacy
+    n = len(conn.sent)
+    sit = asyncio.run(collect_situation(g))
+    again = {k for k, _ in conn.sent[n:]}
+    assert "diplomacy" not in again and "cities" in again and any("外交" in e for e in sit.errors)  # 城市这种必需的照读
+
+
 def test_loading_another_save_forgets_everything():
     g = fake_game()
     conn = g._gs.conn

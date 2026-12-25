@@ -353,7 +353,7 @@ def settlers(sit: Situation):
             lines.append(f"{i}号：{describe_sit(sit, c.x, c.y)}（{water}，粮{c.total_food} 锤{c.total_prod}"
                          + (("，" + "、".join(extra)) if extra else "") + "）")
             plots.append(Plot(c.x, c.y, "settle", f"{i}号城址"))
-        action = "推荐城址 " + "；".join(lines) + "。点这条建议会在地图上插标记。"
+        action = "推荐城址 " + "；".join(lines) + "。点「看位置」把镜头移过去。"
         if any(c.x == u.x and c.y == u.y for c in spots[:1] for u in settlers):
             action = "1号城址就在开拓者脚下，可以原地落城。" + action
     else:

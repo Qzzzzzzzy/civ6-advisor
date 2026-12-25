@@ -18,6 +18,7 @@ END = 'print("---END---")'
 def quick(monkeypatch, tmp_path):
     monkeypatch.setattr(steplog, "_write", lambda line: None)
     monkeypatch.setattr(lk, "QUERY_TIMEOUT", 0.6)
+    monkeypatch.setattr(lk, "READ_TIMEOUT", 0.6)
     monkeypatch.setattr(lk, "ASK_TIMEOUT", 0.6)
     monkeypatch.setattr(lk, "LATE_WAIT", 0.2)
     monkeypatch.setattr(lk, "BYE_WAIT", 0.5)
@@ -195,6 +196,18 @@ def test_finds_the_new_lua_states_after_loading_a_save():
             t.game.states = SimGame.PLAY  # 又变了，这次没人告诉它：回复里写着是哪个环境，自己发现
             assert len(await c.execute_write(count(2))) == 2
             assert c.ingame_index == 5 and t.connections == 1
+
+    go(run())
+
+
+def test_other_way_of_writing_the_context_name():
+    """回复里的环境名写法和我们想的不一样：核对两次对不上就不核对了，不能因此永远读不到。"""
+    async def run():
+        async with session() as (t, c):
+            real = t.game.run
+            t.game.run = lambda i, code: [m.replace("InGame:", "WorldInput:") for m in real(i, code)]
+            assert len(await c.execute_write(count(2))) == 2
+            assert parse_tick(await c.tick_lines()).turn == 60
 
     go(run())
 

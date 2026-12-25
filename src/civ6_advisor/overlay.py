@@ -72,7 +72,7 @@ MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
 POLL_SECONDS = 3.0
 SOON_SECONDS = 1.0  # 刚轮到玩家、或者玩家刚动了手时，看得勤一点
 NEW_TURN_SETTLE = 3.0  # 轮到玩家后稳定几秒再读取
-IDLE_SETTLE = 1.0  # 游戏能告诉我们它忙不忙时，不忙了再稳定这么久就够
+IDLE_SETTLE = 2.0  # 游戏能告诉我们它忙不忙时，不忙了再稳定这么久就够
 SETTLE_MAX = 12.0  # 一直说自己在忙，也不能无限等
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
 SYNC_GAP = 6.0  # 两次重读之间至少隔这么久

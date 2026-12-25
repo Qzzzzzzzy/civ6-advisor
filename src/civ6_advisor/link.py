@@ -38,7 +38,8 @@ from civ6_advisor.single import LinkLock
 
 OPEN_TIMEOUT = 5.0
 ASK_TIMEOUT = 6.0  # 握手时每一问等多久
-QUERY_TIMEOUT = 8.0  # 一条查询至少等这么久
+QUERY_TIMEOUT = 8.0  # 轮询等多久
+READ_TIMEOUT = 25.0  # 一条查询至少等这么久：是玩家的回合、游戏没在加载，慢就多等等
 LATE_WAIT = 2.0  # 发新的之前，最多再等上一条这么久
 PING_AFTER = 10.0  # 一条发出去这么久没结果：问一声别的，看它是不是已经丢了
 ERR_GRACE = 0.4  # 收到报错后等多久，确认是不是我们这条的错
@@ -130,7 +131,10 @@ class GameLink(GameConnection):
         self._ask_again_at = 0.0
         self._menu_gap = MENU_GAP_MIN
         self.states_stale = False  # 换了存档，Lua 环境要重新找
+        self._check_names = True  # 核对回复是不是来自要问的那个环境
+        self._core_waits = 0  # 连续几次等到头游戏还说自己在忙
         self.flags: set[str] = set()  # 确认好用的忙碌标志，见 guard.py
+        self.trust_flags = True
         self.foreign = self.stale = 0  # 丢掉了多少行别人的 / 迟到的输出（写进诊断报告）
         self.losses = 0  # 断过几次
         self.lost_reads: list[str] = []  # 读到一半断开的是哪几项
@@ -166,7 +170,7 @@ class GameLink(GameConnection):
                 self.stale += 1
                 return
             name = payload[1:m.start()].strip("\x00 ").rstrip(": ")
-            if name and name != out.want and name in self.lua_states.values():
+            if name and self._check_names and name != out.want and name in self.lua_states.values():
                 out.fail(WrongState(name))
                 return
             n, text = int(m[2]), m[3]
@@ -361,7 +365,7 @@ class GameLink(GameConnection):
 
     async def _exec(self, state: str, body: str, timeout: float, label: str) -> list[str]:
         """执行一段 Lua，返回它打印的全部行。"""
-        for again in (False, True):
+        for tried in range(3):
             await self._clear_out()  # 可能顺便发现环境编号变了，所以放在取编号之前
             idx = await self._index(state)
             wait = self._free_at - time.monotonic()
@@ -374,25 +378,31 @@ class GameLink(GameConnection):
                 return await self._wait(out, timeout)
             except WrongState:
                 self.states_stale = True
-                if again:
-                    raise
+                if tried == 1:  # 重新找过编号还是对不上：是名字的写法和我们想的不一样，不再核对
+                    self._check_names = False
             except Incomplete:  # 全是只读查询，重来一次没有副作用
-                if again:
+                if tried:
                     raise
-        raise AssertionError
+        raise NotInGame
 
     async def _guarded(self, state: str, code: str, timeout: float, label: str) -> list[str]:
         """先确认轮到玩家、游戏不在忙，再读。游戏忙就等一会儿。"""
         deadline = time.monotonic() + CORE_WAIT
         while True:
             flags = sorted(self.flags) if state == INGAME_STATE else ()
-            lines = await self._exec(state, guard_lua(flags) + code, max(timeout, QUERY_TIMEOUT), label)
+            lines = await self._exec(state, guard_lua(flags) + code, max(timeout, READ_TIMEOUT), label)
             head = lines[0].strip() if lines else ""
             if head == BUSY:
                 raise TurnBusy
             if head != CORE:
+                self._core_waits = 0
                 return lines
             if time.monotonic() > deadline:
+                self._core_waits += 1
+                if self._core_waits >= 2:  # 总是等到头还在忙：这个标志信不过，不能因此一直读不到
+                    self.flags.clear()
+                    self.trust_flags = False
+                    steplog.note("游戏一直说自己在忙，不再看这个标志")
                 raise CoreBusy
             await asyncio.sleep(0.25)
 
@@ -408,7 +418,7 @@ class GameLink(GameConnection):
     async def quiet(self, code: str, label: str) -> list[str]:
         """几秒一次的小查询：照样检查回合，但不记进步骤日志。"""
         async with self._lock:
-            return await self._guarded(INGAME_STATE, code, QUERY_TIMEOUT, label)
+            return await self._guarded(INGAME_STATE, code, 0.0, label)
 
     async def execute_read(self, lua_code: str, timeout: float = 5.0) -> list[str]:
         return await self._query(GAMECORE_STATE, lua_code, timeout)
@@ -427,6 +437,8 @@ class GameLink(GameConnection):
 
     def saw(self, core: int, msgs: int) -> None:
         """轮询里亲眼见到「不忙」，这个标志才算好用。"""
+        if not self.trust_flags:
+            return
         if core == 0:
             self.flags.add(CORE_FLAG)
         if msgs == 0:

@@ -88,6 +88,7 @@ class ReadOnlyGame:
         self._pantheon = None
         self._explored: tuple[int, int, int] | None = None  # 回合、已探索、陆地总数
         self._slow: dict[str, tuple[int, Any]] = {}
+        self.conn.raw.clear()
 
     async def close(self) -> None:
         await self.conn.disconnect()
@@ -99,7 +100,8 @@ class ReadOnlyGame:
         t = self.last_tick
         return {
             "连接": ("连着" if c.is_connected else "没连上") + f"，断过 {c.losses} 次，丢掉别人的输出 {c.foreign} 行、迟到的 {c.stale} 行",
-            "游戏": re.split(r"[A-Za-z]:\\|/", c.app_identity or "未知")[0].strip()  # 后面跟着安装路径，不写进报告
+            "游戏": re.split(r"[A-Za-z]:\\|/", c.identity or "没连上过")[0].strip()  # 后面跟着安装路径，不写进报告
+            + (f"，{m[0]}" if (m := re.search(r"Win64\w+", c.identity)) else "")  # Win64EOS 是 Epic 版
             + (f"，版本和语言 {self.sig}" if self.sig else ""),
             "回合状态": str(tuple(t)) if t else "没读到",
             "忙碌标志": "、".join(sorted(c.flags)) or "没见过「不忙」，没启用",
@@ -332,7 +334,7 @@ class _Grab:
         except (TurnBusy, GameSlow, ConnectionError):
             raise
         except Exception as e:  # noqa: BLE001
-            log.warning("采集 %s 失败: %s", method, e)
+            log.warning("采集 %s 失败: %s", method, e, exc_info=not isinstance(e, LuaError))
             errors.append(f"{pre}{e}")
             return None
 

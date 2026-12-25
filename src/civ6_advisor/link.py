@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import struct
 import time
@@ -50,6 +51,7 @@ CORE_WAIT = 12.0  # 游戏核心在忙时最多等多久
 MAX_FRAME = 32 * 1024 * 1024  # 比这还大说明对面不是文明6
 GAP_MIN, GAP_MAX = 0.03, 0.25  # 两条查询之间让游戏喘口气：和上一条用时一样长，限制在这个范围
 MENU_GAP_MIN, MENU_GAP_MAX = 2.5, 10.0  # 在主菜单时多久问一次「进对局了没」
+NO_RAW = {"名字", "导出资料库"}  # 几千行、又和局势无关，原文不留
 
 _MARK = re.compile(r"@@(\d+):(\d+)(?:\.0+)?:(.*)", re.S)
 
@@ -87,6 +89,10 @@ class Unanswered(Exception):
 
 class WrongState(Exception):
     """换过存档，Lua 环境的编号变了。"""
+
+
+def fingerprint(code: str) -> str:
+    return hashlib.md5(code.encode()).hexdigest()[:8]
 
 
 def wrap_print(qid: int) -> str:
@@ -136,9 +142,11 @@ class GameLink(GameConnection):
         self.flags: set[str] = set()  # 确认好用的忙碌标志，见 guard.py
         self.trust_flags = True
         self.foreign = self.stale = 0  # 丢掉了多少行别人的 / 迟到的输出（写进诊断报告）
+        self.identity = ""  # 游戏的自我介绍，断开以后还留着
         self.losses = 0  # 断过几次
         self.lost_reads: list[str] = []  # 读到一半断开的是哪几项
         self.samples: dict[str, list[str]] = {}  # 每一项最近读到的头几行，写进诊断报告
+        self.raw: dict[str, tuple[str, list[str]]] = {}  # 每条查询最近一次的全部原文：代码的指纹 → (哪一项, 输出)，写进运行记录
 
     # ------------------------------------------------------------ 收
 
@@ -292,7 +300,7 @@ class GameLink(GameConnection):
         if not self.is_connected:
             await self.connect()
         if self.app_identity is None:
-            self.app_identity = await self._ask("APP:")
+            self.app_identity = self.identity = await self._ask("APP:")
 
     async def refresh_states(self) -> None:
         """重新问一遍有哪些 Lua 环境。进对局、换存档以后编号会变。"""
@@ -413,6 +421,10 @@ class GameLink(GameConnection):
                 lines = await self._guarded(state, code, timeout, label)
                 rec.lines, rec.ms = len(lines), 1000 * self.last_cost
         self.samples[steplog.group(label)] = [ln[:240] for ln in lines[:4]]
+        if label not in NO_RAW:
+            key = fingerprint(code)
+            self.raw.pop(key, None)  # 重新放到最后：越靠后越新
+            self.raw[key] = (label, lines)
         return lines
 
     async def quiet(self, code: str, label: str) -> list[str]:

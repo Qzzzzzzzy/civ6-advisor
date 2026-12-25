@@ -23,6 +23,6 @@ def analyze(sit: Situation) -> list[Finding]:
         try:
             out.extend(r(sit))
         except Exception as e:  # noqa: BLE001
-            log.warning("规则 %s 出错: %s", r.__name__, e)
+            log.warning("规则 %s 出错: %s", r.__name__, e, exc_info=True)
     out.sort(key=lambda f: (f.priority, f.category))
     return out

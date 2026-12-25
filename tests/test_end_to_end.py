@@ -1,5 +1,6 @@
 """整个悬浮窗连着假的游戏跑一局：主菜单 → 进对局 → 读 → 玩家动手 → 下一回合 → 退出。"""
 
+import asyncio
 import os
 import time
 
@@ -12,8 +13,8 @@ from PySide6.QtCore import QCoreApplication, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from simgame import SimGame, TunerThread  # noqa: E402
 
+from civ6_advisor import logsync, runlog, steplog, teach, theme  # noqa: E402
 from civ6_advisor import overlay as ov  # noqa: E402
-from civ6_advisor import steplog, teach, theme  # noqa: E402
 
 
 @pytest.fixture
@@ -119,5 +120,36 @@ def test_game_crash_then_restart(play):
     w.export_report()
     text = steplog.REPORT_FILE.read_text(encoding="utf-8")
     assert "✗ 外交 ConnectionLost" in text and "断过 1 次" in text and "1.0.12.sim" in text
-    assert "[城市]" in text and "65536|长沙|" in text and "城市：" in text  # 原文样本、耗时
+    assert "[城市 #" in text and "\n  65536|长沙|" in text and "城市：" in text  # 原文、耗时
     assert "C:\\Games" not in text
+
+
+def test_records_reach_github_and_can_be_replayed(play, monkeypatch):
+    """闪退以后的完整一圈：玩 → 游戏崩溃 → 记录自己传上去 → 我拿那份记录还原出当时的局面。"""
+    from fakegithub import FakeGitHub
+    from test_runlog import replay
+
+    w, game, tuner, until = play
+    hub = FakeGitHub()
+    monkeypatch.setattr(logsync, "API", hub.url)
+    monkeypatch.setattr(ov, "CRASH_SETTLE", .2)
+    monkeypatch.setattr(runlog, "crash_events", lambda s: ["CivilizationVI.exe 崩溃，出错的模块 X.dll"])
+    logsync.start("github_pat_good")
+    name = w.worker.record.id + ".txt"
+    game.states = SimGame.PLAY
+    assert until(lambda: "第 60 回合（" in hub.files.get(name, "")), hub.commits  # 读完第一回合就传
+    tuner.call(lambda t: setattr(t, "drop_on", "GetTechRecommendations"))
+    tuner.call(lambda t: game.do("TURN = 61"))
+    assert until(lambda: "X.dll" in hub.files[name])  # 断开后自己查原因，马上传
+    assert "当时正在读「游戏顾问」" in hub.files[name] and "游戏崩溃过" in hub.commits[-1][1]
+    assert until(lambda: w.sit.overview.turn == 61)  # 游戏重开，接着玩
+    w._quitting = True
+    w.close()
+    logsync.finish(5)
+    assert "正常退出" in hub.files[name].splitlines()[1] and hub.files[name] == w.worker.record.path.read_text(encoding="utf-8")
+    first = next(m for _, m in hub.commits if "第 60 回合" in m)
+    assert first == "中国 第 60 回合，还在运行"
+    hub.close()
+    again, found, missing = asyncio.run(replay.replay(hub.files[name]))
+    assert missing == [] and again.cities == w.sit.cities and again.overview == w.sit.overview and again.skipped == ["游戏顾问"]
+    assert {f.title for f in found} <= {f.title for f in w.findings}  # 只少了要跨回合才看得出来的那几条

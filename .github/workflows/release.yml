@@ -33,6 +33,29 @@ jobs:
       - name: 打包 exe
         run: pyinstaller --noconfirm --windowed --onefile --name Civ6Advisor --paths src --collect-data civ6_advisor --collect-submodules civ6_advisor scripts/launcher_entry.py
 
+      - name: 打开 exe 试跑一遍
+        continue-on-error: ${{ github.event_name == 'release' }}  # 发布时机器偶尔抽风，不能因此不附安装包
+        shell: pwsh
+        env:
+          CIV6_ADVISOR_MOCK: "1"
+          CIV6_ADVISOR_HOME: ${{ runner.temp }}\civ6-home
+          CIV6_ADVISOR_SMOKE: ${{ runner.temp }}\smoke
+        run: |
+          $p = Start-Process dist/Civ6Advisor.exe -PassThru
+          $done = $p.WaitForExit(90000)
+          Get-ChildItem $env:CIV6_ADVISOR_SMOKE, $env:CIV6_ADVISOR_HOME -ErrorAction SilentlyContinue | Format-Table Name, Length
+          Get-Content "$env:CIV6_ADVISOR_SMOKE\github.txt", "$env:CIV6_ADVISOR_HOME\steps.log", "$env:CIV6_ADVISOR_HOME\crash.log" -Encoding utf8 -ErrorAction SilentlyContinue
+          if (-not $done) { taskkill /IM Civ6Advisor.exe /F; throw "90 秒还没退出" }
+          if (-not (Test-Path "$env:CIV6_ADVISOR_SMOKE\ok.txt")) { throw "没有跑完" }
+
+      - name: 试跑的截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke
+          path: ${{ runner.temp }}\smoke
+          if-no-files-found: ignore
+
       - name: 打包源码（含一键启动脚本）
         shell: pwsh
         run: |

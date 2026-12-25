@@ -131,8 +131,7 @@ def _friendly_error(e: Exception) -> str:
             "连不上文明6。请检查：\n"
             "1. 游戏正在运行，已经进入对局（不是主菜单）\n"
             "2. 已开启 Tuner（Windows：游戏设置里的“Tuner (disables achievements)”；Mac/Linux：AppOptions.txt 里 EnableTuner 1），并重启了游戏\n"
-            "3. 官方 SDK 里的 FireTuner.exe 没有同时开着（游戏只接受一个连接）\n"
-            "4. 都没问题还是连不上：在 Steam 库的「工具」里装 Civilization VI SDK 再试（多数电脑不需要）\n"
+            "3. 没有别的工具占着 Tuner，比如 FireTuner.exe（游戏只接受一个连接）\n"
             f"原始错误：{msg}"
         )
     return f"读取失败：{msg}"

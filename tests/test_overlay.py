@@ -193,9 +193,8 @@ def test_launcher_builds(app, tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "QSettings", lambda *a: QSettings(ini, QSettings.IniFormat))
     cfg = tmp_path / "AppOptions.txt"
     cfg.write_text("FullScreen 1\nEnableTuner 0\n", encoding="utf-8")
-    monkeypatch.setattr(launcher.gc, "find_appoptions", lambda: cfg)
+    monkeypatch.setattr(launcher.gc, "find_all_appoptions", lambda: [cfg])
     monkeypatch.setattr(launcher.gc, "game_running", lambda: False)
-    monkeypatch.setattr(launcher.gc, "find_sdk", lambda: "x")
     w = launcher.Launcher()
     assert "准备好了" in w.ready.text() and w.ai_form.isHidden()
     w.auto_config.setChecked(False)
@@ -204,6 +203,89 @@ def test_launcher_builds(app, tmp_path, monkeypatch):
     w.refresh_checks()
     assert w.btn_start.text() == "打开军师"
     w.timer.stop()
+
+
+@pytest.fixture
+def launch(app, tmp_path, monkeypatch):
+    from civ6_advisor import launcher
+
+    ini = str(tmp_path / "l.ini")
+    monkeypatch.setattr(launcher, "QSettings", lambda *a: QSettings(ini, QSettings.IniFormat))
+    monkeypatch.setattr(launcher.gc, "game_running", lambda: False)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(launcher.Launcher, "open_overlay", lambda self: opened.append("军师"))
+    files, opened = [], []
+    for name in ("Sid Meier's Civilization VI (Epic)", "Sid Meier's Civilization VI"):
+        f = tmp_path / name / "AppOptions.txt"
+        f.parent.mkdir()
+        f.write_text("FullScreen 1\nWindowedBorderless 0\nEnableTuner 0\n", encoding="utf-8")
+        files.append(f)
+    monkeypatch.setattr(launcher.gc, "find_all_appoptions", lambda: files)
+    w = launcher.Launcher()
+    w.opened, w.files = opened, files
+    w.show()
+    yield w
+    w.timer.stop()
+    w.logs_timer.stop()
+
+
+def test_start_button_works_for_every_edition(launch, monkeypatch):
+    from civ6_advisor import launcher
+
+    monkeypatch.setattr(launcher.gc, "launch_game", lambda: launch.opened.append("游戏") or True)
+    launch.start_all()
+    assert launch.opened == ["游戏", "军师"]
+    assert launch.msg.text().count("EnableTuner: 0 → 1") == 1 and "正在启动文明6" in launch.msg.text()
+    assert all("EnableTuner 1" in f.read_text(encoding="utf-8") for f in launch.files)  # 两个版本的设置都改好
+    launch.refresh_checks()
+    launch.restore_settings()
+    assert all("EnableTuner 0" in f.read_text(encoding="utf-8") for f in launch.files)
+    monkeypatch.setattr(launcher.gc, "launch_game", lambda: False)
+    launch.start_all()
+    assert "照平常的方式打开它" in launch.msg.text() and launch.opened[-1] == "军师"  # 找不到游戏也照样打开军师
+    assert "steam" not in texts(launch).lower() and "sdk" not in texts(launch).lower()
+
+
+def test_connecting_the_log_repository(launch, monkeypatch):
+    import time
+
+    from fakegithub import FakeGitHub
+
+    from civ6_advisor import logsync
+
+    def until(ok):
+        end = time.time() + 5
+        while time.time() < end and not ok():
+            QCoreApplication.processEvents()
+            time.sleep(.01)
+        launch._show_logs_state()
+        return ok()
+
+    hub = FakeGitHub()
+    monkeypatch.setattr(logsync, "API", hub.url)
+    assert launch.logs_form.isHidden() and launch.btn_logs.text() == "设置"
+    launch.btn_logs.click()
+    click(launch, "1. 建仓库"), click(launch, "2. 生成令牌")
+    assert launch.opened == [logsync.NEW_REPO, logsync.NEW_TOKEN]
+    clip = QApplication.clipboard()
+    clip.setText("随手复制的别的东西")
+    click(launch, "3. 粘贴并连上")
+    assert "没有令牌" in launch.logs_state.text() and clip.text() and logsync.current is None
+    token = "github_pat_" + "a" * 30
+    hub.tokens[token], hub.private = "write", False
+    clip.setText(f" {token}\n")
+    click(launch, "3. 粘贴并连上")
+    assert clip.text() == ""  # 令牌不留在剪贴板里
+    assert until(lambda: not logsync.current.ok) and "公开的" in launch.logs_state.text()
+    assert not launch.btn_retry.isHidden() and not launch.logs_steps.isHidden()
+    hub.private = True
+    click(launch, "再试一次")  # 改成私有以后不用重新生成令牌
+    assert until(lambda: logsync.current.repo) and launch.logs_steps.isHidden() and "已连上" in launch.logs_state.text()
+    launch.btn_logs.click()
+    assert launch.btn_logs.text() == "已连上"
+    click(launch, "断开")
+    assert logsync.current is None and not launch.settings.value("logs_token") and launch.btn_logs.text() == "设置"
+    hub.close()
 
 
 @pytest.fixture

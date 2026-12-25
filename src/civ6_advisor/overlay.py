@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import time
+import webbrowser
 from concurrent.futures import CancelledError
 
 from PySide6.QtCore import QMetaObject, QObject, QPoint, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
@@ -44,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from civ6_advisor import autoask, coach, gamenames, llm, report, steplog, teach, theme
+from civ6_advisor import autoask, coach, gameconfig, gamenames, llm, logsync, report, runlog, steplog, teach, theme
 from civ6_advisor.kb import ensure_game_kb, get_kb
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import READ_ONLY_METHODS, ReadOnlyGame, Situation, collect_situation, refresh_parts
@@ -77,6 +78,7 @@ SETTLE_MAX = 12.0  # 一直说自己在忙，也不能无限等
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
 SYNC_GAP = 6.0  # 两次重读之间至少隔这么久
 MAX_FAILS = 3  # 同一回合读错几次就不再自动重试
+CRASH_SETTLE = 15.0  # 断开后等几秒再查是不是崩溃：系统记下来要一点时间
 MAX_FIRST = 5  # 「先做这些」一次最多列几条
 NOTICE_SECONDS = 8  # 操作反馈在状态栏停留多久
 AUTO_MARK_TOP = 5  # 新回合自动在地图上标出前几条建议的格子
@@ -118,6 +120,11 @@ class GameWorker(QObject):
         self._last_sit: Situation | None = None
         self.lite = False  # 省心模式：只读最基本的数据，降低游戏崩溃风险
         self.tracker = coach.Tracker() if MOCK else coach.Tracker.default()  # 跨回合的新手失误统计 + 复盘
+        self.ai_on = False
+        self.record: runlog.RunLog | None = None  # 这次运行的完整记录
+        self._findings: list[Finding] = []
+        self._lost_during = ""  # 断开时正在读哪一项
+        self._loss_due = 0.0  # 到这个时间去查断开的原因
 
     # ---------------- 开始、停下
 
@@ -153,7 +160,10 @@ class GameWorker(QObject):
                 self._run(self._game.close())
             except Exception:  # noqa: BLE001
                 pass
+        if self._loss_due:
+            self._explain_loss()
         steplog.note("军师退出")
+        self.save_record(state=runlog.QUIT)
         if self._io:
             self._io.close()
             self._io = None
@@ -163,6 +173,40 @@ class GameWorker(QObject):
             coro.close()
             raise CancelledError
         return self._io.run(coro)
+
+    # ---------------- 运行记录
+
+    def info(self) -> dict[str, str]:
+        """设置和连接情况，写进诊断报告和运行记录。界面线程也会调用。"""
+        def on(v):
+            return "开" if v else "关"
+
+        out = {"AI 军师": on(self.ai_on), "省心模式": on(self.lite), "地图插旗": on(self.auto_mark), "流派": self.playstyle or "没开"}
+        try:
+            path = gameconfig.find_appoptions()
+            opts = gameconfig.read_options(path.read_text(encoding="utf-8", errors="replace")) if path else {}
+            out["游戏设置"] = (f"{path.parent.name}：{gameconfig.describe_mode(opts)}，Tuner {on(opts.get('EnableTuner') == '1')}"
+                           if path else "没找到 AppOptions.txt")
+        except OSError as e:
+            out["游戏设置"] = f"读不了：{e}"
+        return out | (self._game.describe() if self._game is not None else {})
+
+    @Slot()
+    def save_record(self, state: str = runlog.RUNNING, now: bool = True):
+        """把到现在为止的情况存成一份记录，开了自动上传就传上去。"""
+        if self.record is None:
+            return
+        try:
+            if self.record.save(self.info(), self._game, self._last_sit, self._findings, state):
+                logsync.push(now)
+        except Exception as e:  # noqa: BLE001  记录存不了不能影响正事
+            steplog.note(f"没能保存运行记录 {type(e).__name__}: {str(e)[:160]}")
+
+    def _explain_loss(self):
+        self._loss_due = 0.0
+        if self.record is not None:
+            self.record.after_loss(self._lost_during)
+        self._lost_during = ""
 
     # ---------------- 界面来的请求
 
@@ -314,15 +358,24 @@ class GameWorker(QObject):
             self.status.emit("未连接文明6（需进入对局并开启 Tuner）")
         except Exception as e:  # noqa: BLE001
             self._fails += 1
-            steplog.note(f"读取出错（第 {self._fails} 次）：{type(e).__name__}: {str(e)[:160]}")
+            why = f"读取出错（第 {self._fails} 次）：{type(e).__name__}: {str(e)[:160]}｜{steplog.where(e.__traceback__)}"
+            steplog.note(why)
+            if self.record is not None:
+                self.record.trouble(why)
+                self.save_record()
             self.status.emit(f"读取出错：{str(e)[:60]}")
         finally:
             self._force = False
             if self._game is not None and not MOCK:
                 self._tell_losses()
+            if self._loss_due and time.time() >= self._loss_due:
+                self._explain_loss()
+                self.save_record()
             self._soon(soon)
 
     def _lost(self):
+        if self._last_turn is not None:  # 在对局里断开的，不是一直没连上
+            self._loss_due = time.time() + CRASH_SETTLE
         self._last_turn = self._pending_turn = None
         self._ready_since = 0.0
         self._kb_checked = False
@@ -330,6 +383,9 @@ class GameWorker(QObject):
 
     def _tell_losses(self):
         new = self._game.note_losses()
+        if new:
+            self._lost_during = "、".join(new)
+            self._loss_due = self._loss_due or time.time() + CRASH_SETTLE  # 第一回合还没读完就断开也算
         shown = [x for x in new if x in self._game.skips]
         if shown:
             self.notice.emit(f"读「{'、'.join(shown)}」时和游戏断开了，以后先不读它。设置页可以恢复")
@@ -412,6 +468,9 @@ class GameWorker(QObject):
         self._emit(sit)
         steplog.note(f"第 {turn} 回合读完，用了 {self._last_read - t0:.1f} 秒")
         self._ensure_names()
+        if self.record is not None:
+            self.record.saw(self._last_sit, self._findings)
+            self.save_record(now=False)
         if self.want_kb:
             self._ensure_kb(sit)
         self.status.emit(f"已连接 · {time.strftime('%H:%M:%S')}")
@@ -458,6 +517,7 @@ class GameWorker(QObject):
         findings.sort(key=lambda f: (f.priority, f.category))
         for f in findings:
             f.title, f.detail, f.action = localize(f.title), localize(f.detail), localize(f.action)
+        self._findings = findings
         self.updated.emit(sit, findings)
         if self.auto_mark:
             plots = [p for f in findings[:AUTO_MARK_TOP] if f.category != "文明" for p in f.plots]
@@ -542,6 +602,7 @@ class Overlay(QWidget, DragMixin):
     request_want_kb = Signal(bool)
     request_lite = Signal(bool)
     request_restore_skips = Signal()
+    request_save_record = Signal()
     closed = Signal()
 
     TABS = ("本回合", "城市", "文明", "设置")
@@ -610,6 +671,7 @@ class Overlay(QWidget, DragMixin):
         self.request_want_kb.connect(self.worker.set_want_kb)
         self.request_lite.connect(self.worker.set_lite)
         self.request_restore_skips.connect(self.worker.restore_skips)
+        self.request_save_record.connect(self.worker.save_record)
         self.worker.skips_changed.connect(self.on_skips)
         QApplication.instance().aboutToQuit.connect(self.shutdown)  # 注销、关机时也要好好断开
         if self.ai_on:
@@ -617,7 +679,8 @@ class Overlay(QWidget, DragMixin):
         if self.settings.value("mini", False, type=bool):
             self.set_mini(True)
         prev = steplog.last_unfinished()
-        steplog.note("军师启动")
+        if not MOCK:
+            self._begin_record()
         if prev and not MOCK:
             # 上次读到一半连军师自己也没了（死机、断电、被强制关闭）：先不读那一项
             item = steplog.group(prev)
@@ -630,6 +693,17 @@ class Overlay(QWidget, DragMixin):
             self.notify(f"上次读到「{item}」时中断，{how}。如果是游戏崩溃，请在设置页导出诊断报告发给开发者", 40)
         self.worker.lite = self.act_lite.isChecked()  # 线程还没启动，直接设
         self.thread.start()
+
+    def _begin_record(self):
+        """这次运行从头到尾留一份记录；在启动器里设置过，就自动存到玩家自己的 GitHub。"""
+        saved = QSettings("civ6-advisor", "launcher")
+        token = saved.value("logs_token", "")
+        rec = self.worker.record = runlog.RunLog()
+        rec.secrets = tuple(s for s in (token, saved.value("llm_key", "")) if s)
+        rec.begin()
+        if token and logsync.current is None:
+            logsync.start(token)
+        self._show_log_state()
 
     # ---------------- 界面骨架
 
@@ -824,6 +898,18 @@ class Overlay(QWidget, DragMixin):
                 row.addWidget(button(text, tip=tip, on=fn), 1)
             lay.addLayout(row)
 
+        section("运行日志")
+        self.log_text = label("", "dim")
+        lay.addWidget(self.log_text)
+        self.log_btns = QWidget()
+        row = QHBoxLayout(self.log_btns)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(button("现在存一次", tip="觉得哪里不对时点一下，把这一刻的情况存下来", on=self._save_log_now), 1)
+        row.addWidget(button("打开仓库", tip="在浏览器里看存过的记录", on=self._open_logs), 1)
+        lay.addWidget(self.log_btns)
+        self._show_log_state()
+
         section("快捷键（游戏里也能按）")
         lay.addWidget(label("Ctrl+Shift+F1　鼠标穿透\nCtrl+Shift+F2　显示或隐藏\nCtrl+Shift+F3　开关 AI 军师", "dim"))
         lay.addSpacing(4)
@@ -931,6 +1017,7 @@ class Overlay(QWidget, DragMixin):
         """连接状态：每几秒刷新一次。刚做完的操作反馈优先显示，不会被它冲掉。"""
         changed = text != self._conn
         self._conn = text
+        self._show_log_state()
         if self.sit is None and changed:
             self._render_list()
         if time.time() >= self._notice_until:
@@ -1344,7 +1431,7 @@ class Overlay(QWidget, DragMixin):
         if on and not llm.is_configured():
             on = False
             self.notify("还没填 API Key：在启动器里填好再打开 AI 军师", 12)
-        self.ai_on = on
+        self.ai_on = self.worker.ai_on = on
         self.ai.setVisible(on)
         self.ask_box.setVisible(on)
         self.request_want_kb.emit(on)
@@ -1361,28 +1448,39 @@ class Overlay(QWidget, DragMixin):
             self._maybe_auto_ask(self.sit, self.findings)
 
     def export_report(self):
-        """诊断报告：环境、设置、最近读取日志、本回合采集错误。写文件并复制到剪贴板。"""
-        extra = {"AI 军师": "开" if self.ai_on else "关", "地图插旗": "开" if self.worker.auto_mark else "关",
-                 "省心模式": "开" if self.worker.lite else "关"}
+        """诊断报告：完整的写成文件，简短的复制到剪贴板。"""
+        game, info = self.worker._game, self.worker.info()
+        rec = self.worker.record or runlog.RunLog()
+        runlog.write(steplog.REPORT_FILE, rec.compose(info, game, self.sit, self.findings))
         if self.sit:
             o = self.sit.overview
-            extra["对局"] = f"第 {o.turn} 回合 · {self.sit.civ.civ_name if self.sit.civ else o.civ_name}"
+            info["对局"] = f"第 {o.turn} 回合 · {self.sit.civ.civ_name if self.sit.civ else o.civ_name}"
             if self.sit.errors:
-                extra["本回合读取失败"] = "；".join(self.sit.errors)[:500]
-        try:
-            from civ6_advisor import gameconfig
+                info["本回合读取失败"] = "；".join(self.sit.errors)[:500]
+        short = steplog.report(info, samples=dict(game.conn.samples) if game is not None else None)
+        QApplication.clipboard().setText(runlog.scrub(short, rec.secrets))
+        self.notify(f"诊断报告存在 {steplog.REPORT_FILE}，发这个文件最好查。简短版也复制了，可以直接粘贴", 15)
 
-            path = gameconfig.find_appoptions()
-            extra["显示设置"] = (gameconfig.describe_mode(gameconfig.read_options(path.read_text(encoding="utf-8", errors="replace")))
-                            if path else "没找到 AppOptions.txt")
-        except Exception as e:  # noqa: BLE001
-            extra["显示设置"] = f"读取失败：{e}"
-        game = self.worker._game
-        if game is not None:
-            extra |= game.describe()
-        path = steplog.report(extra, samples=dict(game.conn.samples) if game is not None else None)
-        QApplication.clipboard().setText(path.read_text(encoding="utf-8"))
-        self.notify(f"诊断报告已保存到 {path}，内容也已复制，可以直接粘贴发送")
+    def _show_log_state(self):
+        s = logsync.current
+        self.log_btns.setVisible(s is not None and s.ok)
+        text = ("每次运行的记录都留在这台电脑上。想自动存到你的 GitHub，在启动器里设置。" if s is None else
+                logsync.describe() + ("" if s.ok else "（在启动器的「运行日志」那里处理）") + "。")
+        if self.log_text.text() != text:
+            self.log_text.setText(text)
+
+    def _save_log_now(self):
+        if self.worker.record is not None:
+            self.worker.record.wanted = True
+        self.request_save_record.emit()
+        self.notify("正在把这一刻的情况存到 GitHub")
+        QTimer.singleShot(4000, self._show_log_state)
+
+    def _open_logs(self):
+        if logsync.current is not None and logsync.current.repo:
+            webbrowser.open(f"https://github.com/{logsync.current.repo}")
+        else:
+            self.notify(logsync.describe())
 
     def copy_brief(self):
         """把发给 AI 的同一份内容（系统提示 + 局势简报 + 相关资料）复制到剪贴板，方便贴进任何聊天 AI。"""
@@ -1664,12 +1762,15 @@ class Overlay(QWidget, DragMixin):
 
 
 def main() -> None:
+    steplog.capture()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)  # 隐藏到托盘时不退出
     app.setFont(QFont("Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC", 10))
     w = Overlay()
     w.show()
-    sys.exit(app.exec())
+    code = app.exec()
+    logsync.finish()  # 窗口已经关了，在后台把最后一份记录传完
+    sys.exit(code)
 
 
 if __name__ == "__main__":

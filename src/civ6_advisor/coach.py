@@ -182,7 +182,7 @@ class Tracker:
             self._cities(sit, prev)
             self._era(sit)
         except Exception as e:  # noqa: BLE001  跟踪出错不能影响主流程
-            log.warning("失误跟踪出错: %s", e)
+            log.warning("失误跟踪出错: %s", e, exc_info=True)
         self._findings = out
         self._save()
         return list(out)

@@ -1,4 +1,6 @@
-"""文明6 本地配置：找 AppOptions.txt、切换无边框全屏、打开 Tuner、检测 SDK 和游戏进程。
+"""文明6 本地配置：找 AppOptions.txt、切换无边框全屏、打开 Tuner、找到并启动游戏。
+
+在哪个平台买的都一样用。各平台的版本只有两处不同：设置文件夹的名字（Epic 版后面多一个「(Epic)」）和启动方式。
 
 AppOptions.txt 是 "键 值" 一行一项的文本文件。修改前会备份成 AppOptions.txt.civ6advisor.bak，
 可以随时恢复。
@@ -6,6 +8,7 @@ AppOptions.txt 是 "键 值" 一行一项的文本文件。修改前会备份成
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -15,40 +18,61 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 IS_WIN = sys.platform == "win32"
-STEAM_APP_ID = "289070"
 BACKUP_SUFFIX = ".civ6advisor.bak"
-SDK_DIR_NAME = "Sid Meier's Civilization VI SDK"
+EPIC_APP = "Kinglet"  # 文明6 本体在 Epic 里的代号；各个 DLC 是 KingletAztec 这样的
 
+_FOLDER = re.compile(r"Sid Meier's Civilization VI( \(.+\))?", re.I)  # 「…VI」「…VI (Epic)」，不要「…VII」
 _LINE = re.compile(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s+)(\S+)(.*)$")
 
 
 # ------------------------------------------------------------------ 找文件
 
 
-def candidate_appoptions_paths() -> list[Path]:
+def settings_roots() -> list[Path]:
+    """各版本的设置文件夹放在哪些地方。"""
     home = Path.home()
-    paths = []
     if IS_WIN:
-        local = os.environ.get("LOCALAPPDATA")
-        if local:
-            paths.append(Path(local) / "Firaxis Games" / "Sid Meier's Civilization VI" / "AppOptions.txt")
-        paths.append(home / "Documents" / "My Games" / "Sid Meier's Civilization VI" / "AppOptions.txt")
-    elif sys.platform == "darwin":
-        paths.append(
-            home / "Library/Application Support/Sid Meier's Civilization VI/Firaxis Games/"
-            "Sid Meier's Civilization VI/AppOptions.txt"
-        )
-    else:
-        paths.append(home / ".local/share/aspyr-media/Sid Meier's Civilization VI/AppOptions.txt")
-    return paths
+        roots = [home / "Documents" / "My Games"]
+        if local := os.environ.get("LOCALAPPDATA"):
+            roots.append(Path(local) / "Firaxis Games")
+        if cloud := os.environ.get("OneDrive"):  # 「文档」被 OneDrive 搬走了
+            roots.append(Path(cloud) / "Documents" / "My Games")
+        return roots
+    if sys.platform == "darwin":
+        return [home / "Library/Application Support/Sid Meier's Civilization VI/Firaxis Games"]
+    return [home / ".local/share/aspyr-media"]
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def last_played(options: Path) -> float:
+    """这个版本最近一次玩是什么时候。游戏每次运行都会写脚本日志，比看设置文件准。"""
+    return max(_mtime(options), _mtime(options.parent / "Logs" / "Lua.log"))
+
+
+def find_all_appoptions() -> list[Path]:
+    """每个装过的版本各一份设置，最近玩过的排最前。同一个版本新旧两个位置都有时，取正在用的那份。"""
+    best: dict[str, Path] = {}
+    for root in settings_roots():
+        try:
+            folders = [d for d in root.iterdir() if _FOLDER.fullmatch(d.name)]
+        except OSError:
+            continue
+        for d in folders:
+            p, key = d / "AppOptions.txt", d.name.lower()
+            if p.is_file() and (key not in best or last_played(p) > last_played(best[key])):
+                best[key] = p
+    return sorted(best.values(), key=last_played, reverse=True)
 
 
 def find_appoptions() -> Path | None:
-    found = [p for p in candidate_appoptions_paths() if p.is_file()]
-    if not found:
-        return None
-    # 两处都有时取最近修改的那份（游戏正在用的）
-    return max(found, key=lambda p: p.stat().st_mtime)
+    """最近玩的那个版本的设置。"""
+    return next(iter(find_all_appoptions()), None)
 
 
 # ------------------------------------------------------------------ 读 / 改
@@ -140,10 +164,12 @@ def apply(path: Path, borderless: bool = True, tuner: bool = True) -> PatchResul
     text = raw.decode("utf-8-sig", errors="replace")
     res = patch_options(text, borderless, tuner)
     if res.changed:
+        st = path.stat()
         bak = path.with_name(path.name + BACKUP_SUFFIX)
         if not bak.exists():
             shutil.copy2(path, bak)
         path.write_text(res.text, encoding="utf-8", newline="")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))  # 时间留着原来的：靠它判断最近玩的是哪个版本
     return res
 
 
@@ -160,46 +186,68 @@ def has_backup(path: Path) -> bool:
     return path.with_name(path.name + BACKUP_SUFFIX).exists()
 
 
-# ------------------------------------------------------------------ Steam / SDK / 进程
+# ------------------------------------------------------------------ 启动游戏 / 进程
 
 
-def steam_root() -> Path | None:
-    if IS_WIN:
+def _epic_records() -> list[dict]:
+    """Epic 装了哪些游戏。新旧两代 Epic 启动器记在不同的地方，字段名也不一样，统一成新的。"""
+    out: list[dict] = []
+    old = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Epic/EpicGamesLauncher/Data/Manifests"
+    for f in old.glob("*.item"):
         try:
-            import winreg
-
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
-                return Path(winreg.QueryValueEx(k, "SteamPath")[0])
-        except OSError:
-            pass
-        for p in (Path(r"C:\Program Files (x86)\Steam"), Path(r"C:\Program Files\Steam")):
-            if p.exists():
-                return p
-        return None
-    p = Path.home() / ".steam/steam"
-    return p if p.exists() else None
-
-
-def steam_libraries(root: Path | None = None) -> list[Path]:
-    root = root or steam_root()
-    if not root:
-        return []
-    libs = [root]
-    vdf = root / "steamapps" / "libraryfolders.vdf"
-    if vdf.is_file():
-        for m in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="replace")):
-            p = Path(m.group(1).replace("\\\\", "\\"))
-            if p not in libs:
-                libs.append(p)
-    return libs
+            d = json.loads(f.read_text(encoding="utf-8-sig", errors="replace"))
+            out.append({"namespace": d.get("CatalogNamespace"), "itemId": d.get("CatalogItemId"), "artifactId": d.get("AppName")})
+        except (OSError, ValueError, AttributeError):
+            continue
+    # 新的是一份流水账：第一行是表头，之后一行一次变动，同一个安装以最后一行为准
+    latest: dict[str, dict] = {}
+    try:
+        log = Path(os.environ["LOCALAPPDATA"]) / "com.epicgames.eglv2" / "installations.jsonl"
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except (KeyError, OSError):
+        lines = []
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("installationId"):
+            latest[d["installationId"]] = d
+    return out + [d for d in latest.values() if not d.get("deleted")]
 
 
-def find_sdk(libs: list[Path] | None = None) -> Path | None:
-    for lib in libs if libs is not None else steam_libraries():
-        p = lib / "steamapps" / "common" / SDK_DIR_NAME
-        if p.is_dir():
-            return p
+def _epic_url() -> str | None:
+    for d in _epic_records():
+        if d.get("artifactId") == EPIC_APP:
+            ids = [d["namespace"], d["itemId"], EPIC_APP] if d.get("namespace") and d.get("itemId") else [EPIC_APP]
+            return f"com.epicgames.launcher://apps/{'%3A'.join(ids)}?action=launch&silent=true"
     return None
+
+
+def _steam_url() -> str | None:
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\Apps\289070") as k:
+            return "steam://rungameid/289070" if winreg.QueryValueEx(k, "Installed")[0] else None
+    except (ImportError, OSError):
+        return None
+
+
+def installed() -> dict[str, str]:
+    """电脑上装了哪个平台的文明6 → 启动它用的链接。"""
+    return {k: url for k, url in (("Epic", _epic_url()), ("Steam", _steam_url())) if url}
+
+
+def launch_game() -> bool:
+    """打开文明6。两个平台都装了就开最近玩的那个；没找到装在哪返回 False。"""
+    games = installed()
+    if not games:
+        return False
+    last = find_appoptions()
+    name = "Epic" if last and last.parent.name.lower().endswith("(epic)") else "Steam"
+    os.startfile(games.get(name) or next(iter(games.values())))  # type: ignore[attr-defined]
+    return True
 
 
 def game_running() -> bool:
@@ -213,13 +261,3 @@ def game_running() -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return "civilizationvi" in out  # CivilizationVI.exe / CivilizationVI_DX12.exe
-
-
-def launch_game() -> None:
-    url = f"steam://rungameid/{STEAM_APP_ID}"
-    if IS_WIN:
-        os.startfile(url)  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", url])
-    else:
-        subprocess.Popen(["xdg-open", url])

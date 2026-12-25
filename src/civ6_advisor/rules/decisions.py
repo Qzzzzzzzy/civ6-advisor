@@ -595,9 +595,9 @@ def _buy_value(sit: Situation, city, item: str, st: dict) -> tuple[float, str]:
     threatened = _threatened(sit, city)
     garrison = bool(city.garrison_unit)
     if threatened and not garrison and u.startswith("UNIT_") and any(k in u for k in MELEE_RANGED + CAVALRY) and "SCOUT" not in u:
-        return 60, f"{city.name} 附近有敌军、城里没驻军"
+        return 60, "附近有敌军、城里没驻军"
     if threatened and u == "BUILDING_WALLS":
-        return 48, f"{city.name} 附近有敌军，城墙能挡住早期进攻"
+        return 48, "附近有敌军，城墙能挡住早期进攻"
     if u == "UNIT_SETTLER" and city.population >= 2 and _need_settlers(sit):
         return 42, f"还要铺城（目标约 {st['target']} 座），金币买开拓者比锤子划算"
     if u == "UNIT_BUILDER" and st["builders"] + st["builders_queued"] == 0 and sit.facts is not None and sit.facts.improvable_now:
@@ -605,7 +605,7 @@ def _buy_value(sit: Situation, city, item: str, st: dict) -> tuple[float, str]:
     if u == "BUILDING_MONUMENT" and sit.overview.turn < 60 and sit.overview.culture_yield < 6:
         return 22, f"文化只有 {sit.overview.culture_yield:.0f}/回合，纪念碑加快市政"
     if u == "BUILDING_GRANARY" and city.housing and city.population >= city.housing - 1:
-        return 20, f"{city.name} 住房满了"
+        return 20, "住房满了"
     if u == "UNIT_TRADER" and not any("TRADER" in x.unit_type.upper() for x in sit.units) and sit.overview.turn > 25:
         return 20, "还没有商人：商路给粮锤或金币，越早越值"
     return 0, ""

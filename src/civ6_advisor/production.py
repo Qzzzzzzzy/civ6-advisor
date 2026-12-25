@@ -56,7 +56,8 @@ class CityProd:
     building: str  # 中文名；空闲为 ""
     turns_left: int
     idle: bool
-    picks: list[Suggestion] = field(default_factory=list)  # 只有空闲城市才有
+    picks: list[Suggestion] = field(default_factory=list)  # 只有空闲城市才有：锤子该造什么
+    bought: object | None = None  # 建议直接用金币买的（buy_plan 的一项）
 
 
 def is_capital(city) -> bool:
@@ -255,16 +256,27 @@ def _style_prod(sit: Situation, city, add, avail, threatened: bool):
         add("UNIT_SETTLER", 15, f"流派下一步：{st.text}")
 
 
+def buy_instead(sit: Situation, city, picks: list[Suggestion]) -> tuple[object | None, list[Suggestion]]:
+    """金币建议要在这座城买推荐的第一名时：返回 (购买项, 锤子该造的其余推荐)，免得又买又造。"""
+    from civ6_advisor.rules.decisions import buy_plan
+
+    b = next((b for b in buy_plan(sit) if b[2].city_id == city.city_id), None)
+    if b and picks and picks[0].item == b[1].item_name:
+        return b, [p for p in picks if p.item != b[1].item_name]
+    return None, picks
+
+
 def city_overview(sit: Situation) -> list[CityProd]:
     """所有城市的生产状态，首都排第一。"""
     st = empire_status(sit)
     rows = []
     for c in sit.cities:
         idle = is_idle(c.currently_building)
+        bought, picks = buy_instead(sit, c, suggest_for_city(sit, c, st)) if idle else (None, [])
         rows.append(CityProd(
             city=c, is_capital=is_capital(c), building=production_cn(c.currently_building),
             turns_left=c.production_turns_left, idle=idle,
-            picks=suggest_for_city(sit, c, st) if idle else [],
+            picks=picks, bought=bought,
         ))
     rows.sort(key=lambda r: (not r.is_capital, not r.idle))
     return rows

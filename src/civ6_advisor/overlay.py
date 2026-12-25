@@ -4,8 +4,9 @@
 
 操作：
   - 按住窗口任意位置拖动；右下角拉伸
-  - 点一条建议：游戏镜头移到对应格子，并在地图上插标记（名字以「军师·」开头）
-  - 右下角托盘图标：显示/隐藏、鼠标穿透、地图自动标记、问AI、退出
+  - 点一条建议展开原因；「看位置」把游戏镜头移过去；「处理好了」「先别提」让它不再出现
+  - 「精简」收成一条，只显示最要紧的一件事
+  - 设置页和右下角托盘图标：字号、透明度、小课堂、省心模式、鼠标穿透、退出等
 
 快捷键（Windows 全局热键，游戏里也能用）：
   Ctrl+Shift+F1  切换鼠标穿透（穿透时点击会落到游戏上）
@@ -20,24 +21,23 @@ from __future__ import annotations
 import asyncio
 import html
 import os
+import re
 import sys
 import time
 
-from PySide6.QtCore import QMetaObject, QObject, QPoint, QRectF, QSettings, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QMetaObject, QObject, QPoint, QSettings, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMenu,
-    QProgressBar,
-    QPushButton,
     QScrollArea,
     QSizeGrip,
     QSlider,
+    QStackedWidget,
     QSystemTrayIcon,
     QTextBrowser,
     QVBoxLayout,
@@ -46,16 +46,21 @@ from PySide6.QtWidgets import (
 
 from civ_mcp.lua._helpers import SENTINEL
 
-from civ6_advisor import autoask, coach, llm, report, steplog, teach
+from civ6_advisor import autoask, coach, llm, report, steplog, teach, theme
 from civ6_advisor.kb import ensure_game_kb, get_kb
 from civ6_advisor.civs import profile_for
 from civ6_advisor.game import ReadOnlyGame, Situation, collect_situation
-from civ6_advisor.geo import KIND_COLOR, Plot, describe_sit
+from civ6_advisor.geo import Plot
 from civ6_advisor.highlight import Highlighter, focus_plot
+from civ6_advisor.mute import Mutes, key
 from civ6_advisor.production import city_overview, empire_status
 from civ6_advisor.playstyles import playstyle_for, progress
-from civ6_advisor.research import Pick, TrackState, tracks
+from civ6_advisor.research import tracks
 from civ6_advisor.rules import Finding, Priority, analyze, game_phase
+from civ6_advisor.widgets import (
+    AdviceRow, Check, CityRow, ClickFrame, DragMixin, ElideLabel, HexBadge, TrackStrip, CATEGORY_CHAR, button, clear_layout,
+    hrule, label, make_icon, rounded,
+)
 
 IS_WIN = sys.platform == "win32"
 MOCK = os.environ.get("CIV6_ADVISOR_MOCK") == "1"
@@ -64,60 +69,14 @@ EXTRAS_EVERY = 3  # 补充数据（贸易、大人物、资源库存、交易）
 
 def sit_turn_gap(extras, turn: int) -> int:
     return abs(turn - (extras.turn or 0))
+
+
 POLL_SECONDS = 3.0
 NEW_TURN_SETTLE = 4.0  # 新回合稳定几秒后再读取
 FIRST_CONNECT_SETTLE = 8.0  # 刚进对局等几秒再开始读取
-MAX_SHOWN = 6
+MAX_FIRST = 5  # 「先做这些」一次最多列几条
+NOTICE_SECONDS = 8  # 操作反馈在状态栏停留多久
 AUTO_MARK_TOP = 5  # 新回合自动在地图上标出前几条建议的格子
-DRAG_THRESHOLD = 5
-
-PRIORITY_COLORS = {0: "#ff5c5c", 1: "#ffa94d", 2: "#ffd43b", 3: "#adb5bd"}
-
-STYLE = """
-QWidget { color: #e9ecef; font-size: 13px; }
-QLabel { background: transparent; }
-QLabel#title { font-size: 14px; font-weight: bold; color: #f8f0d8; }
-QLabel#status { color: #8f96a3; font-size: 11px; }
-QLabel#hint { color: #6c7380; font-size: 10px; }
-QPushButton {
-  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 4px; padding: 2px 8px; color: #e9ecef;
-}
-QPushButton:hover { background: rgba(255,255,255,0.18); }
-QPushButton#ask { background: rgba(214,170,80,0.35); border-color: rgba(214,170,80,0.6); }
-QPushButton#ask:hover { background: rgba(214,170,80,0.55); }
-QPushButton#ask:checked { background: rgba(116,192,252,0.45); border-color: rgba(116,192,252,0.9); color: #ffffff; }
-QPushButton#style { text-align: left; padding: 3px 8px; color: #e9d8a6; }
-QPushButton#style:checked { background: rgba(116,192,252,0.40); border-color: rgba(116,192,252,0.85); color: #ffffff; }
-QFrame#civ { background: rgba(214,170,80,0.08); border: 1px solid rgba(214,170,80,0.35); border-radius: 8px; }
-QFrame#track { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; }
-QFrame#track[warn="true"] { border-color: rgba(255,120,90,0.65); background: rgba(255,120,90,0.07); }
-QLabel#chip { border-radius: 7px; padding: 0px 6px; font-size: 11px; }
-QLabel#civname { font-size: 15px; font-weight: bold; color: #f0d796; }
-QLabel#muted { color: #8f96a3; font-size: 11px; }
-QLabel#ability { color: #b8bfca; font-size: 12px; }
-QLabel#trackhead { font-size: 12px; color: #c9ced6; font-weight: bold; }
-QLabel#trackname { font-size: 14px; font-weight: bold; color: #f1f3f5; }
-QLabel#trackrec { font-size: 14px; font-weight: bold; color: #f0d796; }
-QProgressBar { background: rgba(255,255,255,0.10); border: none; border-radius: 2px; max-height: 4px; }
-QProgressBar::chunk { background: #4dabf7; border-radius: 2px; }
-QFrame#lesson { background: rgba(140,233,154,0.08); border: 1px solid rgba(140,233,154,0.40); border-radius: 8px; }
-QLabel#lessonhead { font-size: 13px; font-weight: bold; color: #b2f2bb; }
-QFrame#row { background: transparent; border-radius: 6px; }
-QFrame#row:hover { background: rgba(255,255,255,0.07); }
-QFrame#row[active="true"] { background: rgba(77,171,247,0.16); }
-QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTextBrowser { background: rgba(0,0,0,0.25); border: none; border-radius: 6px; padding: 4px; }
-QLineEdit#ask { background: rgba(0,0,0,0.30); border: 1px solid rgba(214,170,80,0.40); border-radius: 6px;
-  padding: 4px 8px; color: #e9ecef; }
-QLineEdit#ask:focus { border-color: rgba(214,170,80,0.85); }
-QScrollBar:vertical { width: 6px; background: transparent; }
-QScrollBar::handle:vertical { background: rgba(255,255,255,0.25); border-radius: 3px; min-height: 20px; }
-QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
-QSlider::groove:horizontal { height: 3px; background: rgba(255,255,255,0.2); }
-QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: #d6aa50; }
-"""
-
 
 # ------------------------------------------------------------------ 后台：读游戏 + 地图标记
 
@@ -126,7 +85,8 @@ class GameWorker(QObject):
     """在独立线程里跑 asyncio：轮询回合、采集分析、执行地图标记。游戏只允许一个连接，全部走这里。"""
 
     updated = Signal(object, object)  # Situation, list[Finding]
-    status = Signal(str)
+    status = Signal(str)  # 连接状态，每几秒刷新
+    notice = Signal(str)  # 操作反馈，停留几秒
 
     def __init__(self):
         super().__init__()
@@ -171,7 +131,7 @@ class GameWorker(QObject):
         self._kb_force = True
         self._kb_checked = False
         if MOCK:
-            self.status.emit("演示模式：资料库只有攻略库，连上游戏后才能导出游戏数据")
+            self.notice.emit("演示模式：资料库只有攻略库，连上游戏后才能导出游戏数据")
             return
         self._tick()
 
@@ -183,12 +143,12 @@ class GameWorker(QObject):
         try:
             kb, rebuilt = self._run(ensure_game_kb(
                 self._game.conn, civ, force=self._kb_force,
-                progress=lambda t: self.status.emit(f"正在建立本地资料库：{t}…（首次约 10-30 秒）")))
+                progress=lambda t: self.notice.emit(f"正在建立本地资料库：{t}…（首次约 10-30 秒）")))
             self._kb_force = False
             if rebuilt:
-                self.status.emit(f"资料库已建立：{kb.stats()}")
+                self.notice.emit(f"资料库已建立：{kb.stats()}")
         except Exception as e:  # noqa: BLE001
-            self.status.emit(f"资料库建立失败：{str(e)[:50]}（只用攻略库）")
+            self.notice.emit(f"资料库建立失败：{str(e)[:50]}（只用攻略库）")
 
     @Slot()
     def clear_marks(self):
@@ -196,7 +156,7 @@ class GameWorker(QObject):
             return
         try:
             self._run(Highlighter(self._game.conn).clear(fix_gray=True))
-            self.status.emit("已清除地图标记")
+            self.notice.emit("已清除地图标记")
         except Exception:  # noqa: BLE001
             pass
 
@@ -240,20 +200,20 @@ class GameWorker(QObject):
         if fp is None:
             return
         if MOCK:
-            self.status.emit(f"演示模式：镜头移到 ({fp.x},{fp.y})")
+            self.notice.emit(f"演示模式：镜头移到 ({fp.x},{fp.y})")
             return
         if self._game is None:
             return
         try:
             self._run(Highlighter(self._game.conn).look(fp))
         except Exception as e:  # noqa: BLE001
-            self.status.emit(f"移动镜头失败：{str(e)[:50]}")
+            self.notice.emit(f"移动镜头失败：{str(e)[:50]}")
 
     def _mark(self, plots: list[Plot], look: bool, labels: bool = False):
         if MOCK:
             fp = focus_plot(plots)
             if plots:
-                self.status.emit(f"演示模式：会标出 {len(plots)} 个格子" + (f"，镜头移到 ({fp.x},{fp.y})" if look and fp else ""))
+                self.notice.emit(f"演示模式：会标出 {len(plots)} 个格子" + (f"，镜头移到 ({fp.x},{fp.y})" if look and fp else ""))
             return
         if self._game is None:
             return
@@ -261,9 +221,9 @@ class GameWorker(QObject):
             res = self._run(Highlighter(self._game.conn).show(plots, look=look, labels=labels))
             self._placed = bool(plots)
             if look and "pins:0" in res and "look" in res:
-                self.status.emit("镜头已移动（这个版本没能插地图标记）")
+                self.notice.emit("镜头已移动（这个版本没能插地图标记）")
         except Exception as e:  # noqa: BLE001
-            self.status.emit(f"地图标记失败：{str(e)[:50]}")
+            self.notice.emit(f"地图标记失败：{str(e)[:50]}")
 
     async def _ingame_ready(self) -> bool:
         """界面层（InGame）能执行代码且本地玩家有效，才算真正进了对局。"""
@@ -394,314 +354,25 @@ if IS_WIN:
 HOTKEY_CLICK_THROUGH, HOTKEY_TOGGLE, HOTKEY_ASK = 1, 2, 3
 
 
-# ------------------------------------------------------------------ 小部件
-
-
-def make_icon() -> QIcon:
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(28, 30, 38))
-    p.setPen(QColor(214, 170, 80))
-    p.drawEllipse(3, 3, 58, 58)
-    p.setPen(QColor(240, 215, 150))
-    f = QFont()
-    f.setPixelSize(34)
-    f.setBold(True)
-    p.setFont(f)
-    p.drawText(QRectF(0, 0, 64, 62), Qt.AlignCenter, "军")
-    p.end()
-    return QIcon(pm)
-
-
-class DragMixin:
-    """让子控件也能拖动整个悬浮窗：移动超过阈值算拖动，否则算点击。"""
-
-    def _drag_press(self, e):
-        self._press_global = e.globalPosition().toPoint()
-        self._dragging = False
-
-    def _drag_move(self, e) -> bool:
-        if getattr(self, "_press_global", None) is None:
-            return False
-        delta = e.globalPosition().toPoint() - self._press_global
-        if not self._dragging and delta.manhattanLength() > DRAG_THRESHOLD:
-            self._dragging = True
-            self._win_origin = self.window().pos()
-        if self._dragging:
-            self.window().move(self._win_origin + delta)
-        return self._dragging
-
-    def _drag_release(self) -> bool:
-        """返回 True 表示这次是点击（没拖动）。"""
-        was_click = getattr(self, "_press_global", None) is not None and not self._dragging
-        self._press_global = None
-        self._dragging = False
-        return was_click
-
-
-class ClickFrame(QFrame, DragMixin):
-    clicked = Signal()
-
-    def __init__(self, name: str):
-        super().__init__()
-        self.setObjectName(name)
-        self.setCursor(Qt.PointingHandCursor)
-        self._press_global = None
-        self._dragging = False
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._drag_press(e)
-
-    def mouseMoveEvent(self, e):
-        self._drag_move(e)
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self._drag_release():
-            self.clicked.emit()
-
-
-def passthrough_label(text: str = "", rich: bool = True) -> QLabel:
-    lab = QLabel(text)
-    lab.setWordWrap(True)
-    lab.setTextFormat(Qt.RichText if rich else Qt.PlainText)
-    lab.setAttribute(Qt.WA_TransparentForMouseEvents)  # 让鼠标事件落到外层，方便拖动/点击
-    return lab
-
-
-def plots_html(sit: Situation, plots: list[Plot], limit: int = 4) -> str:
-    chips = []
-    for p in plots[:limit]:
-        c = KIND_COLOR.get(p.kind, "#ccc")
-        where = describe_sit(sit, p.x, p.y)
-        name = p.label or p.kind
-        text = name if where == name else f"{name}·{where}"
-        chips.append(f"<span style='color:{c}'>■</span> {html.escape(text)}")
-    more = f"  +{len(plots) - limit}" if len(plots) > limit else ""
-    return "&nbsp;&nbsp;".join(chips) + more
-
-
-
-CHIP_COLORS = {
-    "科技": "#4dabf7", "文化": "#cc5de8", "宗教": "#ffd43b", "征服": "#ff6b6b", "外交": "#63e6be",
-    "奇观": "#f0d796", "扩张": "#69db7c", "金币": "#fcc419", "人口": "#8ce99a", "海洋": "#3bc9db",
-}
-ABILITY_CHIP = {"CIV": ("文明", "#f0d796"), "LEADER": ("领袖", "#e599f7"), "UNIT": ("单位", "#ff8787"),
-                "BUILDING": ("建筑", "#74c0fc"), "DISTRICT": ("区域", "#74c0fc"), "IMPROVEMENT": ("改良", "#8ce99a")}
-
-
-def chip(text: str, color: str) -> QLabel:
-    lab = QLabel(text)
-    lab.setObjectName("chip")
-    c = QColor(color)
-    lab.setStyleSheet(
-        f"color: {color}; background: rgba({c.red()},{c.green()},{c.blue()},0.16);"
-        f" border: 1px solid rgba({c.red()},{c.green()},{c.blue()},0.45);"
-    )
-    lab.setAttribute(Qt.WA_TransparentForMouseEvents)
-    lab.setFixedHeight(18)
-    lab.setAlignment(Qt.AlignCenter)
-    return lab
-
-
-def short(desc: str, n: int = 26) -> str:
-    """取第一句，最多 n 个字。"""
-    first = desc.split("。")[0].split("；")[0].strip()
-    return first if len(first) <= n else first[: n - 1] + "…"
-
-
-class TrackCard(QFrame):
-    """科技 / 市政 板块。"""
-
-    def __init__(self, icon: str):
-        super().__init__()
-        self.setObjectName("track")
-        self.icon = icon
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(9, 6, 9, 7)
-        lay.setSpacing(3)
-        head = QHBoxLayout()
-        self.head = passthrough_label("", rich=False)
-        self.head.setObjectName("trackhead")
-        self.head.setWordWrap(False)
-        head.addWidget(self.head)
-        head.addStretch()
-        self.state = QLabel()
-        self.state.setObjectName("chip")
-        self.state.setFixedHeight(18)
-        self.state.setAlignment(Qt.AlignCenter)
-        self.state.setAttribute(Qt.WA_TransparentForMouseEvents)
-        head.addWidget(self.state, 0, Qt.AlignVCenter)
-        lay.addLayout(head)
-        self.name = passthrough_label("", rich=False)
-        lay.addWidget(self.name)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setRange(0, 100)
-        lay.addWidget(self.bar)
-        self.detail = passthrough_label()
-        self.detail.setObjectName("muted")
-        lay.addWidget(self.detail)
-
-    def _state(self, text: str, color: str):
-        c = QColor(color)
-        self.state.setText(text)
-        self.state.setStyleSheet(f"color:{color}; background: rgba({c.red()},{c.green()},{c.blue()},0.16);"
-                                 f" border:1px solid rgba({c.red()},{c.green()},{c.blue()},0.5);")
-
-    def show_track(self, t: TrackState | None):
-        if t is None:
-            self.hide()
-            return
-        self.show()
-        self.head.setText(f"{self.icon} {t.kind}")
-        if t.current:
-            self.setProperty("warn", False)
-            self._state("进行中", "#4dabf7")
-            self.name.setObjectName("trackname")
-            turns = t.current_turns or t.current.turns
-            self.name.setText(t.current.name + (f"  ·  {turns} 回合" if turns and turns > 0 else ""))
-            self.bar.setValue(max(0, min(100, t.current.progress)))
-            self.bar.show()
-            nxt = t.picks[0] if t.picks else None
-            self.detail.setText(f"之后建议：<span style='color:#d6c08a'>{html.escape(nxt.name)}</span>"
-                                + (f" · {html.escape(nxt.reasons[0])}" if nxt and nxt.reasons else "")
-                                if nxt else "")
-            self.setToolTip("")
-        else:
-            self.setProperty("warn", True)
-            self._state("未选择", "#ff8a65")
-            self.bar.hide()
-            top = t.picks[0] if t.picks else None
-            self.name.setObjectName("trackrec")
-            if top is None:
-                self.name.setText("打开科技树选一个" if t.kind == "科技" else "打开市政树选一个")
-                self.detail.setText("")
-            else:
-                self.name.setText(f"推荐 {top.name}" + (f"  ·  {top.turns} 回合" if top.turns > 0 else ""))
-                why = "<br>".join("· " + html.escape(r) for r in top.reasons[:3])
-                alts = "、".join(html.escape(p.name) for p in t.picks[1:3])
-                self.detail.setText(why + (f"<br><span style='color:#6c7380'>备选：{alts}</span>" if alts else ""))
-                tip = "\n".join(top.reasons)
-                if top.boost_desc and not top.boosted:
-                    tip += f"\n尤里卡/鼓舞条件：{top.boost_desc}"
-                self.setToolTip(tip)
-        for w in (self, self.name):
-            w.style().unpolish(w)
-            w.style().polish(w)
-
-
-class ProductionCard(QFrame):
-    """城市生产板块：首都★在前，空闲城市标红并给推荐。点城市跳镜头。"""
-
-    city_clicked = Signal(object)  # list[Plot]
-    MAX_ROWS = 5
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("track")
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(9, 6, 9, 7)
-        self.lay.setSpacing(2)
-        head = QHBoxLayout()
-        h = passthrough_label("🏗 城市生产", rich=False)
-        h.setObjectName("trackhead")
-        h.setWordWrap(False)
-        head.addWidget(h)
-        head.addStretch()
-        self.state = QLabel()
-        self.state.setObjectName("chip")
-        self.state.setFixedHeight(18)
-        self.state.setAlignment(Qt.AlignCenter)
-        head.addWidget(self.state, 0, Qt.AlignVCenter)
-        self.lay.addLayout(head)
-        self.summary = passthrough_label()
-        self.summary.setObjectName("muted")
-        self.lay.addWidget(self.summary)
-        self.rows = QVBoxLayout()
-        self.rows.setSpacing(1)
-        self.lay.addLayout(self.rows)
-        self.expanded = False
-        self._sit = None
-
-    def show_sit(self, sit: Situation):
-        self._sit = sit
-        if not sit.cities:
-            self.hide()
-            return
-        self.show()
-        rows = city_overview(sit)
-        st = empire_status(sit)
-        idle = sum(1 for r in rows if r.idle)
-        color = "#ff8a65" if idle else "#4dabf7"
-        c = QColor(color)
-        self.state.setText(f"{idle} 座空闲" if idle else "全部在生产")
-        self.state.setStyleSheet(f"color:{color}; background: rgba({c.red()},{c.green()},{c.blue()},0.16);"
-                                 f" border:1px solid rgba({c.red()},{c.green()},{c.blue()},0.5);")
-        self.setProperty("warn", bool(idle))
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-        def cnt(have, queued, name):
-            col = "#ff8a65" if have + queued == 0 else "#c9ced6"
-            return f"<span style='color:{col}'>{name} 已有 {have} · 在造 {queued}</span>"
-
-        self.summary.setText(cnt(st["settlers"], st["settlers_queued"], "开拓者") + "　｜　"
-                             + cnt(st["builders"], st["builders_queued"], "建造者"))
-
-        while self.rows.count():
-            w = self.rows.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        shown = rows if self.expanded else rows[: self.MAX_ROWS]
-        for r in shown:
-            self.rows.addWidget(self._row(r))
-        rest = len(rows) - len(shown)
-        if rest > 0 or (self.expanded and len(rows) > self.MAX_ROWS):
-            more = ClickFrame("row")
-            ml = QVBoxLayout(more)
-            ml.setContentsMargins(4, 0, 4, 0)
-            ml.addWidget(passthrough_label(
-                f"<span style='color:#d6aa50;font-size:11px'>{'另外 %d 座城 ▾' % rest if rest > 0 else '收起 ▴'}</span>"))
-            more.clicked.connect(self._toggle)
-            self.rows.addWidget(more)
-
-    def _toggle(self):
-        self.expanded = not self.expanded
-        if self._sit:
-            self.show_sit(self._sit)
-
-    def _row(self, r) -> QFrame:
-        row = ClickFrame("row")
-        row.setToolTip("点击：镜头移到这座城")
-        lay = QVBoxLayout(row)
-        lay.setContentsMargins(4, 2, 4, 2)
-        lay.setSpacing(0)
-        star = "<span style='color:#f0d796'>★</span> " if r.is_capital else "　"
-        name = f"<b>{html.escape(r.city.name)}</b>"
-        if r.idle:
-            text = f"{star}{name}　<span style='color:#ff8a65'>空闲</span>"
-            if r.picks:
-                top = r.picks[0]
-                t = f"（{top.turns} 回合）" if top.turns > 0 else ""
-                text += (f"<br><span style='font-size:12px'>　→ 推荐 <span style='color:#f0d796'>{html.escape(top.name)}</span>{t}"
-                         f"<span style='color:#8f96a3'> · {html.escape(top.reasons[0])}</span></span>")
-                alts = "、".join(html.escape(p.name) for p in r.picks[1:3])
-                if alts:
-                    text += f"<br><span style='color:#6c7380;font-size:11px'>　　备选：{alts}</span>"
-                row.setToolTip("\n".join(f"{p.name}：{'；'.join(p.reasons)}" for p in r.picks[:4]))
-        else:
-            turns = f" · {r.turns_left} 回合" if r.turns_left else ""
-            text = f"{star}{name}　<span style='color:#c9ced6'>{html.escape(r.building)}</span><span style='color:#8f96a3'>{turns}</span>"
-        lay.addWidget(passthrough_label(text))
-        c = r.city
-        row.clicked.connect(lambda c=c: self.city_clicked.emit([Plot(c.x, c.y, "city", c.name)]))
-        return row
-
-
 # ------------------------------------------------------------------ 悬浮窗
+
+CONNECT_STEPS = (
+    "用启动器打开文明6（会自动设好显示模式和 Tuner）",
+    "开始或读取一局单人游戏",
+    "进入地图后等十秒左右，建议会自动出现",
+)
+
+
+def scroll_page() -> tuple[QScrollArea, QVBoxLayout]:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 4, 0)
+    lay.setSpacing(3)
+    area.setWidget(host)
+    return area, lay
 
 
 class Overlay(QWidget, DragMixin):
@@ -715,43 +386,54 @@ class Overlay(QWidget, DragMixin):
     request_lite = Signal(bool)
     closed = Signal()
 
+    TABS = ("本回合", "城市", "文明", "设置")
+
     def __init__(self, quit_on_close: bool = True):
         super().__init__()
         self.quit_on_close = quit_on_close
         self.settings = QSettings("civ6-advisor", "overlay")
         self.click_through = False
-        self.bg_alpha = int(self.settings.value("alpha", 190))
+        self.bg_alpha = max(120, int(self.settings.value("alpha2", 236)))
+        self.scale_name = self.settings.value("font", "标准")
+        if self.scale_name not in theme.SCALES:
+            self.scale_name = "标准"
         self.sit: Situation | None = None
         self.findings: list[Finding] = []
-        self.expanded = False
-        self.civ_expanded = False
-        self._style_restore = True
+        self.mutes = Mutes()
+        self._prev_keys: set[str] | None = None  # 上回合有哪些建议，用来标「新」
+        self._new_keys: set[str] = set()
+        self.open_key: str | None = None  # 展开的是哪一条
+        self.show_rest = False  # 「有空再看」是否展开
+        self.show_all_first = False
+        self.mini = False
+        self._style_restore = True  # 第一次读到文明时恢复上次的流派开关
         self.ai_on = self.settings.value("ai_on", False, type=bool)  # AI 军师开关
         self.teach_on = self.settings.value("teach_on", True, type=bool)  # 新手小课堂
         self.classroom = teach.Classroom() if MOCK else teach.Classroom.default()
         self.lesson: teach.Lesson | None = None
         self._auto = autoask.AutoState()
-        self._ai_auto_reason = ""  # 第一次读到文明时恢复上次的流派开关
-        self.active: Finding | None = None
+        self._ai_auto_reason = ""
+        self._ai_q = self._ai_text = self._ai_status = ""
         self.llm_worker: LLMWorker | None = None
         self._hotkeys_ok = False
         self._press_global = None
         self._dragging = False
         self._quitting = False
         self._tray_hint_shown = False
+        self._conn = "启动中…"
+        self._notice_until = 0.0
 
         self.setWindowTitle("文明6军师")
         self.setWindowIcon(make_icon())
-        self.setWindowFlags(
-            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-        )
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setStyleSheet(STYLE)
-        self.setMinimumSize(320, 200)
-        self._build_ui()
+        self.setStyleSheet(theme.set_scale(self.scale_name))
         self._build_tray()
+        self._build_ui()
         self._restore_geometry()
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setFocus()  # 别让第一个按钮带着焦点框
 
         self.thread = QThread(self)
         self.worker = GameWorker()
@@ -759,7 +441,8 @@ class Overlay(QWidget, DragMixin):
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.start)
         self.worker.updated.connect(self.on_update)
-        self.worker.status.connect(self._set_status)
+        self.worker.status.connect(self.on_conn)
+        self.worker.notice.connect(self.notify)
         self.request_refresh.connect(self.worker.refresh)
         self.request_focus.connect(self.worker.focus)
         self.request_auto_mark.connect(self.worker.set_auto_mark)
@@ -768,218 +451,241 @@ class Overlay(QWidget, DragMixin):
         self.request_playstyle.connect(self.worker.set_playstyle)
         self.request_want_kb.connect(self.worker.set_want_kb)
         self.request_lite.connect(self.worker.set_lite)
-        self.set_ai_on(self.ai_on)  # 恢复上次的 AI 军师开关
+        if self.ai_on:
+            self.set_ai_on(True)  # 恢复上次的 AI 军师开关
+        if self.settings.value("mini", False, type=bool):
+            self.set_mini(True)
         prev = steplog.last_unfinished()
         steplog.note("军师启动")
         if prev and not MOCK:
-            # 上次很可能是在读取时崩溃的：自动切到省心模式，玩家可以在托盘里关掉
+            # 上次很可能是在读取时崩溃的：自动切到省心模式，玩家可以在设置里关掉
             self.act_lite.setChecked(True)
-            self._set_status(f"⚠ 上次读到「{prev}」时中断，已自动开启省心模式（少读数据更稳，托盘可关）。"
-                             "游戏确实崩溃过的话，托盘「导出诊断报告」发给开发者")
+            self.notify(f"上次读到「{prev}」时中断，已自动开启省心模式（设置页可关）。"
+                        "如果是游戏崩溃，请在设置页导出诊断报告发给开发者", 40)
         self.worker.lite = self.act_lite.isChecked()  # 线程还没启动，直接设
         self.thread.start()
 
-    # ---------------- UI
+    # ---------------- 界面骨架
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 8, 12, 8)
-        root.setSpacing(6)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.full = QWidget()
+        root.addWidget(self.full)
+        self.mini_bar = self._build_mini()
+        self.mini_bar.hide()
+        root.addWidget(self.mini_bar)
 
+        body = QVBoxLayout(self.full)
+        body.setContentsMargins(14, 10, 10, 6)
+        body.setSpacing(7)
+
+        # 标题：第几回合最大，其他都是次要的
         bar = QHBoxLayout()
-        self.title = passthrough_label("⚔ 文明6军师", rich=False)
-        self.title.setObjectName("title")
-        self.title.setWordWrap(False)
-        bar.addWidget(self.title, 1)
-        self.btn_ask = QPushButton("AI军师")
-        self.btn_ask.setObjectName("ask")
+        bar.setSpacing(4)
+        who = QVBoxLayout()
+        who.setSpacing(0)
+        self.title = label("文明6军师", "turn", wrap=False)
+        self.subtitle = ElideLabel("", "dim")
+        who.addWidget(self.title)
+        who.addWidget(self.subtitle)
+        bar.addLayout(who, 1)
+        self.btn_ask = button("AI", tip="开启：AI 在关键回合自动给攻略，也能在下方提问；关闭：只用本地分析（Ctrl+Shift+F3）",
+                              on=lambda: self.set_ai_on(not self.ai_on))
         self.btn_ask.setCheckable(True)
-        self.btn_ask.setToolTip("开启：AI 在关键回合自动给攻略，也可以在下方提问；关闭：只用本地分析（Ctrl+Shift+F3）")
-        self.btn_ask.clicked.connect(lambda: self.set_ai_on(not self.ai_on))
-        btn_refresh = QPushButton("⟳")
-        btn_refresh.setToolTip("立即刷新")
-        btn_refresh.clicked.connect(self.request_refresh.emit)
-        btn_hide = QPushButton("—")
-        btn_hide.setToolTip("隐藏到托盘（右下角图标可恢复或退出）")
-        btn_hide.clicked.connect(self.hide_to_tray)
-        btn_review = QPushButton("复盘")
-        btn_review.setToolTip("本局复盘：这局到目前为止最常见的失误和改进方法")
-        btn_review.clicked.connect(self.show_review)
-        for b in (self.btn_ask, btn_review, btn_refresh, btn_hide):
-            b.setCursor(Qt.PointingHandCursor)
-            bar.addWidget(b)
-        root.addLayout(bar)
+        bar.addWidget(self.btn_ask, 0, Qt.AlignTop)
+        bar.addWidget(button("精简", "plain", "收成一条，只显示最要紧的一件事", lambda: self.set_mini(True)), 0, Qt.AlignTop)
+        bar.addWidget(button("隐藏", "plain", "隐藏到右下角托盘（Ctrl+Shift+F2 再显示）", self.hide_to_tray), 0, Qt.AlignTop)
+        body.addLayout(bar)
 
-        self.status = passthrough_label("启动中…", rich=False)
-        self.status.setObjectName("status")
-        root.addWidget(self.status)
+        tabs = QHBoxLayout()
+        tabs.setSpacing(0)
+        self.tab_btns = []
+        for i, name in enumerate(self.TABS):
+            b = button(name, "tab", on=lambda i=i: self.set_tab(i))
+            b.setCheckable(True)
+            self.tab_btns.append(b)
+            tabs.addWidget(b)
+        tabs.addStretch()
+        body.addLayout(tabs)
 
-        # 新手小课堂：第一次遇到某个概念时讲两三句
-        self.lesson_box = QFrame()
-        self.lesson_box.setObjectName("lesson")
-        ll = QVBoxLayout(self.lesson_box)
-        ll.setContentsMargins(10, 6, 10, 6)
-        ll.setSpacing(3)
-        lh = QHBoxLayout()
-        self.lesson_title = passthrough_label("", rich=False)
-        self.lesson_title.setObjectName("lessonhead")
-        lh.addWidget(self.lesson_title, 1)
-        btn_got = QPushButton("知道了")
-        btn_got.setCursor(Qt.PointingHandCursor)
-        btn_got.clicked.connect(self._dismiss_lesson)
-        lh.addWidget(btn_got, 0, Qt.AlignTop)
-        ll.addLayout(lh)
-        self.lesson_text = passthrough_label("", rich=False)
-        ll.addWidget(self.lesson_text)
-        self.lesson_box.hide()
-        root.addWidget(self.lesson_box)
+        self.pages = QStackedWidget()
+        body.addWidget(self.pages, 3)
 
-        # 文明攻略卡片
-        self.civ_box = ClickFrame("civ")
-        self.civ_box.setToolTip("点击展开/收起文明能力")
-        cl = QVBoxLayout(self.civ_box)
-        cl.setContentsMargins(10, 7, 10, 7)
-        cl.setSpacing(4)
-        top = QHBoxLayout()
-        top.setSpacing(5)
-        self.civ_name = passthrough_label("", rich=False)
-        self.civ_name.setObjectName("civname")
-        self.civ_name.setWordWrap(False)
-        self.civ_leader = passthrough_label("", rich=False)
-        self.civ_leader.setObjectName("muted")
-        self.civ_leader.setWordWrap(False)
-        top.addWidget(self.civ_name)
-        top.addWidget(self.civ_leader, 0, Qt.AlignBottom)
-        top.addStretch()
-        self.civ_chips = QHBoxLayout()
-        self.civ_chips.setSpacing(3)
-        top.addLayout(self.civ_chips)
-        cl.addLayout(top)
-        self.civ_tip = passthrough_label()
-        cl.addWidget(self.civ_tip)
-        self.civ_leader_tip = passthrough_label()
-        self.civ_leader_tip.setObjectName("muted")
-        cl.addWidget(self.civ_leader_tip)
-        # 流派按钮：点一下按流派推荐，再点取消
-        self.style_btn = QPushButton("")
-        self.style_btn.setObjectName("style")
-        self.style_btn.setCheckable(True)
-        self.style_btn.setCursor(Qt.PointingHandCursor)
-        self.style_btn.clicked.connect(self._toggle_playstyle)
-        self.style_btn.hide()
-        cl.addWidget(self.style_btn)
-        self.style_progress = passthrough_label()
-        self.style_progress.hide()
-        cl.addWidget(self.style_progress)
-        self.civ_abilities = QVBoxLayout()
-        self.civ_abilities.setSpacing(2)
-        cl.addLayout(self.civ_abilities)
-        self.civ_toggle = passthrough_label("", rich=False)
-        self.civ_toggle.setObjectName("muted")
-        cl.addWidget(self.civ_toggle)
-        self.civ_box.clicked.connect(self._toggle_civ)
-        self.civ_box.hide()
-        root.addWidget(self.civ_box)
-
-        # 科技 / 市政 板块
-        tr = QHBoxLayout()
-        tr.setSpacing(6)
-        self.tech_card = TrackCard("🔬")
-        self.civic_card = TrackCard("📜")
-        tr.addWidget(self.tech_card, 1)
-        tr.addWidget(self.civic_card, 1)
-        self.tech_card.hide()
-        self.civic_card.hide()
-        root.addLayout(tr)
-
-        # 城市生产 板块
-        self.prod_card = ProductionCard()
-        self.prod_card.city_clicked.connect(lambda plots: self.request_focus.emit(plots))
-        self.prod_card.hide()
-        root.addWidget(self.prod_card)
-
-        # 建议列表
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list_host = QWidget()
-        self.list_layout = QVBoxLayout(self.list_host)
-        self.list_layout.setContentsMargins(0, 0, 0, 0)
-        self.list_layout.setSpacing(2)
-        self.list_layout.addStretch()
-        self.scroll.setWidget(self.list_host)
-        root.addWidget(self.scroll, 3)
+        # 本回合
+        turn_page = QWidget()
+        tl = QVBoxLayout(turn_page)
+        tl.setContentsMargins(0, 2, 0, 0)
+        tl.setSpacing(8)
+        self.strip = QWidget()
+        sl = QHBoxLayout(self.strip)
+        sl.setContentsMargins(0, 0, 4, 0)
+        sl.setSpacing(18)
+        self.tech_card, self.civic_card = TrackStrip("科技"), TrackStrip("市政")
+        sl.addWidget(self.tech_card, 1)
+        sl.addWidget(self.civic_card, 1)
+        self.strip.hide()
+        tl.addWidget(self.strip)
+        self.scroll, self.list_layout = scroll_page()
+        tl.addWidget(self.scroll, 1)
+        self.pages.addWidget(turn_page)
+        # 城市 / 文明 / 设置
+        area, self.city_layout = scroll_page()
+        self.pages.addWidget(area)
+        area, self.civ_layout = scroll_page()
+        self.pages.addWidget(area)
+        area, self.set_layout = scroll_page()
+        self.pages.addWidget(area)
+        self._build_settings()
 
         self.ai = QTextBrowser()
         self.ai.setOpenLinks(False)
         self.ai.hide()
-        root.addWidget(self.ai, 2)
-
+        body.addWidget(self.ai, 2)
         self.ask_box = QLineEdit()
-        self.ask_box.setObjectName("ask")
-        self.ask_box.setPlaceholderText("问军师：比如「奥罗莫骑兵怎么用」「下一座城放哪」，回车发送")
+        self.ask_box.setPlaceholderText("问军师，比如「下一座城放哪」，回车发送")
         self.ask_box.returnPressed.connect(self._submit_question)
         self.ask_box.installEventFilter(self)
-        root.addWidget(self.ask_box)
         self.ask_box.hide()
+        body.addWidget(self.ask_box)
 
         foot = QHBoxLayout()
-        hint = passthrough_label("点建议：镜头跳过去，并在地图上插标记")
-        hint.setObjectName("hint")
-        foot.addWidget(hint, 1)
-        self.slider = QSlider(Qt.Horizontal)
-        self.slider.setRange(60, 250)
-        self.slider.setValue(self.bg_alpha)
-        self.slider.setFixedWidth(56)
-        self.slider.setToolTip("背景透明度")
-        self.slider.valueChanged.connect(self._set_alpha)
-        foot.addWidget(self.slider)
+        foot.setSpacing(4)
+        self.status = ElideLabel("启动中…", "faint")
+        self.status.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        foot.addWidget(self.status, 1)
+        foot.addWidget(button("刷新", "link", "马上重新读一次", self.request_refresh.emit))
         foot.addWidget(QSizeGrip(self), 0, Qt.AlignBottom | Qt.AlignRight)
-        root.addLayout(foot)
+        body.addLayout(foot)
+
+        self.set_tab(0)
+        self._render_list()
+        self._render_cities()
+        self._render_civ()
+
+    def _build_mini(self) -> ClickFrame:
+        bar = ClickFrame("mini")
+        bar.setToolTip("点一下展开")
+        bar.clicked.connect(lambda: self.set_mini(False))
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(10, 7, 8, 7)
+        lay.setSpacing(9)
+        self.mini_badge_box = QHBoxLayout()
+        lay.addLayout(self.mini_badge_box)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        self.mini_title = ElideLabel("文明6军师", "strong")
+        self.mini_text = ElideLabel("", "dim")
+        col.addWidget(self.mini_title)
+        col.addWidget(self.mini_text)
+        lay.addLayout(col, 1)
+        self.mini_more = label("", "faint", wrap=False)
+        lay.addWidget(self.mini_more)
+        lay.addWidget(button("展开", "plain", on=lambda: self.set_mini(False)))
+        return bar
+
+    def _build_settings(self):
+        lay = self.set_layout
+        lay.setSpacing(8)
+
+        def section(text):
+            if lay.count():
+                lay.addSpacing(6)
+            lay.addWidget(label(text, "section"))
+
+        def check(act: QAction, title: str, note: str):
+            c = Check(title)
+            c.setChecked(act.isChecked())
+            c.toggled.connect(act.setChecked)
+            act.toggled.connect(c.setChecked)
+            n = label(note, "faint")
+            n.setContentsMargins(25, 0, 0, 2)
+            box = QVBoxLayout()
+            box.setSpacing(0)
+            box.addWidget(c)
+            box.addWidget(n)
+            lay.addLayout(box)
+
+        section("显示")
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(label("字号", wrap=False))
+        self.font_btns = {}
+        for name in theme.SCALES:
+            b = button(name, on=lambda n=name: self.set_font(n))
+            b.setCheckable(True)
+            b.setChecked(name == self.scale_name)
+            self.font_btns[name] = b
+            row.addWidget(b)
+        row.addStretch()
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(label("背景深浅", wrap=False))
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(120, 255)
+        self.slider.setValue(self.bg_alpha)
+        self.slider.valueChanged.connect(self._set_alpha)
+        row.addWidget(self.slider, 1)
+        lay.addLayout(row)
+        check(self.act_through, "鼠标穿透", "点击直接落到游戏上。解除：Ctrl+Shift+F1，或托盘菜单。")
+
+        section("建议")
+        check(self.act_teach, "新手小课堂", "第一次遇到某个概念时，用两三句话讲清楚。每课只讲一次。")
+        check(self.act_lite, "省心模式", "少读一些数据，游戏更稳；选址、商路、伟人、对手相关的建议会少。")
+        check(self.act_mark, "在地图上插旗（实验）", "点「看位置」时插上标记。可能让游戏不稳定，遇到闪退请关掉。")
+
+        section("工具")
+        for pair in ((("本局复盘", self.show_review, "这局到目前为止最常见的失误和改进方法"),
+                      ("复制局势简报", self.copy_brief, "粘贴给任何聊天 AI，让它帮你分析")),
+                     (("导出诊断报告", self.export_report, "游戏崩溃或建议不对时，把它发给开发者"),
+                      ("重建资料库", self.request_rebuild_kb.emit, "换了模组或 DLC 以后用")),
+                     (("小课堂重讲一遍", self._reset_lessons, "清空讲过的记录"),
+                      ("恢复隐藏的建议", self._unmute, "把点过「先别提」的都放出来"))):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            for text, fn, tip in pair:
+                row.addWidget(button(text, tip=tip, on=fn), 1)
+            lay.addLayout(row)
+
+        section("快捷键（游戏里也能按）")
+        lay.addWidget(label("Ctrl+Shift+F1　鼠标穿透\nCtrl+Shift+F2　显示或隐藏\nCtrl+Shift+F3　开关 AI 军师", "dim"))
+        lay.addSpacing(4)
+        lay.addWidget(button("退出军师", on=self.quit_app), 0, Qt.AlignLeft)
+        lay.addStretch()
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(make_icon(), self)
         self.tray.setToolTip("文明6军师")
         menu = QMenu()
-        self.act_show = QAction("隐藏悬浮窗", menu)
-        self.act_show.triggered.connect(self.toggle_visible)
-        self.act_through = QAction("鼠标穿透", menu, checkable=True)
-        self.act_through.toggled.connect(self.set_click_through)
-        self.act_mark = QAction("地图插旗（实验：可能导致游戏不稳定）", menu, checkable=True)
-        self.act_mark.setChecked(self.settings.value("map_pins", False, type=bool))
-        self.act_mark.toggled.connect(self._set_auto_mark)
-        self.act_lite = QAction("省心模式（少读数据，游戏更稳，建议会少一些）", menu, checkable=True)
-        self.act_lite.setChecked(self.settings.value("lite", False, type=bool))
-        self.act_lite.toggled.connect(self._set_lite)
-        act_ask = QAction("AI 军师", menu, checkable=True)
-        act_ask.triggered.connect(lambda on: self.set_ai_on(on))
-        self.act_ai = act_ask
-        act_diag = QAction("导出诊断报告（游戏崩溃/建议异常时用）", menu)
-        act_diag.triggered.connect(self.export_report)
-        act_review = QAction("本局复盘", menu)
-        act_review.triggered.connect(self.show_review)
-        self.act_teach = QAction("新手小课堂（第一次遇到概念时讲解）", menu, checkable=True)
-        self.act_teach.setChecked(self.teach_on)
-        self.act_teach.toggled.connect(self.set_teach_on)
-        act_teach_reset = QAction("小课堂从头再讲一遍", menu)
-        act_teach_reset.triggered.connect(self._reset_lessons)
-        act_copy = QAction("复制局势简报（粘贴给 Claude 等聊天 AI）", menu)
-        act_copy.triggered.connect(self.copy_brief)
-        act_refresh = QAction("立即刷新", menu)
-        act_refresh.triggered.connect(self.request_refresh.emit)
-        act_clear = QAction("清除地图标记", menu)
-        act_clear.triggered.connect(self.request_clear_marks.emit)
-        act_kb = QAction("重建资料库（换了模组/DLC 后用）", menu)
-        act_kb.triggered.connect(self.request_rebuild_kb.emit)
-        act_reset = QAction("窗口位置复位", menu)
-        act_reset.triggered.connect(self._reset_position)
-        act_quit = QAction("退出", menu)
-        act_quit.triggered.connect(self.quit_app)
-        for a in (self.act_show, self.act_through, self.act_lite, self.act_mark, act_clear, act_ask, act_review, self.act_teach,
-                  act_teach_reset, act_copy, act_refresh, act_kb, act_diag, act_reset):
-            menu.addAction(a)
-        menu.addSeparator()
-        menu.addAction(act_quit)
+
+        def act(text, fn=None, checked=None):
+            a = QAction(text, menu)
+            if checked is not None:
+                a.setCheckable(True)
+                a.setChecked(checked)
+                a.toggled.connect(fn)
+            elif fn:
+                a.triggered.connect(lambda *_: fn())
+            return a
+
+        self.act_show = act("隐藏悬浮窗", self.toggle_visible)
+        self.act_through = act("鼠标穿透", self.set_click_through, False)
+        self.act_ai = QAction("AI 军师", menu, checkable=True)
+        self.act_ai.triggered.connect(lambda on: self.set_ai_on(on))
+        self.act_teach = act("新手小课堂", self.set_teach_on, self.teach_on)
+        self.act_lite = act("省心模式（少读数据，游戏更稳）", self._set_lite, self.settings.value("lite", False, type=bool))
+        self.act_mark = act("在地图上插旗（实验，可能不稳定）", self._set_auto_mark,
+                            self.settings.value("map_pins", False, type=bool))
+        for group in ((self.act_show, act("窗口位置复位", self._reset_position), self.act_through),
+                      (self.act_ai, self.act_teach, self.act_lite, self.act_mark),
+                      (act("本局复盘", self.show_review), act("立即刷新", self.request_refresh.emit),
+                       act("清除地图标记", self.request_clear_marks.emit), act("导出诊断报告", self.export_report)),
+                      (act("退出", self.quit_app),)):
+            for a in group:
+                menu.addAction(a)
+            menu.addSeparator()
+        menu.setStyleSheet(theme.qss())
         self.tray_menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
@@ -988,97 +694,417 @@ class Overlay(QWidget, DragMixin):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        path = QPainterPath()
-        path.addRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
-        alpha = self.bg_alpha // 2 if self.click_through else self.bg_alpha
-        p.fillPath(path, QColor(18, 20, 26, alpha))
-        p.setPen(QColor(214, 170, 80, 90 if not self.click_through else 40))
+        path = rounded(self.rect())
+        bg = QColor(theme.GROUND)
+        bg.setAlpha(self.bg_alpha // 2 if self.click_through else self.bg_alpha)
+        p.fillPath(path, bg)
+        edge = QColor(theme.LINE)
+        edge.setAlpha(110 if self.click_through else 255)
+        p.setPen(edge)
         p.drawPath(path)
+
+    # ---------------- 标签页 / 字号 / 精简
+
+    def set_tab(self, i: int):
+        self.pages.setCurrentIndex(i)
+        for k, b in enumerate(self.tab_btns):
+            b.setChecked(k == i)
+
+    def set_font(self, name: str):
+        self.scale_name = name
+        self.settings.setValue("font", name)
+        for n, b in self.font_btns.items():
+            b.setChecked(n == name)
+        self.setStyleSheet(theme.set_scale(name))
+        self._render_all()
+        if self.mini:
+            self._fit_mini()
 
     def _set_alpha(self, v: int):
         self.bg_alpha = v
-        self.settings.setValue("alpha", v)
+        self.settings.setValue("alpha2", v)
         self.update()
 
-    def _set_status(self, text: str):
+    def set_mini(self, on: bool):
+        if on == self.mini:
+            return
+        if on:
+            self._full_size = self.size()
+        self.mini = on
+        self.settings.setValue("mini", on)
+        self.full.setVisible(not on)
+        self.mini_bar.setVisible(on)
+        if on:
+            self._fit_mini()
+        else:
+            self.setMaximumHeight(16777215)
+            self.setMinimumSize(320, 260)
+            self.resize(getattr(self, "_full_size", QSize(420, 760)))
+            self._keep_on_screen()
+
+    def _fit_mini(self):
+        self.mini_bar.ensurePolished()
+        h = self.mini_bar.sizeHint().height()
+        self.setMinimumSize(260, h)
+        self.setMaximumHeight(h)
+        self.resize(self.width(), h)
+
+    # ---------------- 状态栏
+
+    def on_conn(self, text: str):
+        """连接状态：每几秒刷新一次。刚做完的操作反馈优先显示，不会被它冲掉。"""
+        changed = text != self._conn
+        self._conn = text
+        if self.sit is None and changed:
+            self._render_list()
+        if time.time() >= self._notice_until:
+            self._show_conn()
+
+    def _conn_ok(self) -> bool:
+        return not any(k in self._conn for k in ("未连接", "出错"))
+
+    def _show_conn(self):
+        if time.time() < self._notice_until - 0.05:
+            return
+        text, tip = self._conn, ""
+        if self.sit is not None and not self._conn_ok():
+            text = f"和游戏断开了，下面是第 {self.sit.overview.turn} 回合的内容"
+        elif self.sit is not None and self.sit.errors:
+            text += f"（{len(self.sit.errors)} 项没读到）"
+            tip = "这些数据没读到，相关建议会缺：\n" + "\n".join(e[:90] for e in self.sit.errors[:8])
+        self._status_style("faint" if self._conn_ok() else "warn", text, tip)
+
+    def _status_style(self, name: str, text: str, tip: str = ""):
         self.status.setText(text)
+        self.status.setToolTip(tip or text)
+        if self.status.objectName() != name:
+            self.status.setObjectName(name)
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+
+    @Slot(str)
+    def notify(self, text: str, seconds: float = NOTICE_SECONDS):
+        self._notice_until = time.time() + seconds
+        self._status_style("dim", text)
+        QTimer.singleShot(int(seconds * 1000), self._show_conn)
 
     # ---------------- 数据
 
     @Slot(object, object)
     def on_update(self, sit: Situation, findings: list[Finding]):
-        new_turn = self.sit is None or sit.overview.turn != self.sit.overview.turn
+        old = self.sit
+        new_turn = old is None or sit.overview.turn != old.overview.turn
+        if old is not None and sit.overview.turn < old.overview.turn:
+            self.mutes.clear()  # 读档或开了新的一局
+            self._prev_keys = None
         self.sit, self.findings = sit, findings
-        o = sit.overview
-        who = f"{sit.civ.civ_name} · {sit.civ.leader_name}" if sit.civ else f"{o.civ_name} · {o.leader_name}"
-        self.title.setText(f"⚔ 第 {o.turn} 回合 · {who}")
-        self.tray.setToolTip(f"文明6军师 · 第 {o.turn} 回合")
-        self.active = None
-        self._render_civ()
-        tech, civic = tracks(sit)
-        self.tech_card.show_track(tech)
-        self.civic_card.show_track(civic)
-        self.prod_card.show_sit(sit)
-        self._render_list()
         if new_turn:
-            self._next_lesson()
+            keys = {key(f) for f in findings}
+            self._new_keys = keys - self._prev_keys if self._prev_keys is not None else set()
+            self._prev_keys = keys
+            self.show_all_first = False
+            self.open_key = None
+            top = next((f for f in self._items() if f.priority <= Priority.HIGH), None)
+            if top:
+                self.open_key = key(top)
+            self._pick_lesson()
+        self._render_all()
+        if new_turn:
+            self.scroll.verticalScrollBar().setValue(0)
             self._maybe_auto_ask(sit, findings)
+        self._show_conn()
+
+    def _items(self) -> list[Finding]:
+        """建议列表：文明的阶段重点在「文明」页，点过「处理好了」的不显示。"""
+        if not self.sit:
+            return []
+        return self.mutes.visible([f for f in self.findings if f.category != "文明"], self.sit.overview.turn)
+
+    def _render_all(self):
+        sit = self.sit
+        if sit:
+            o = sit.overview
+            who = (sit.civ.civ_name, sit.civ.leader_name) if sit.civ else (o.civ_name, o.leader_name)
+            self.title.setText(f"第 {o.turn} 回合")
+            self.subtitle.setText(f"{who[0]}，{who[1]}　{game_phase(sit)}")
+            self.tray.setToolTip(f"文明6军师，第 {o.turn} 回合")
+            tech, civic = tracks(sit)
+            self.tech_card.show_track(tech)
+            self.civic_card.show_track(civic)
+            self.strip.setVisible(tech is not None or civic is not None)
+        self._render_list()
+        self._render_cities()
+        self._render_civ()
+
+    # ---------------- 本回合
+
+    def _render_empty(self):
+        lay = self.list_layout
+        head = {"等待": "正在等你进入对局", "已进入": "已经进入对局，马上开始读", "读取中": "正在读这一回合",
+                "等游戏": "正在读这一回合", "启动中": "正在连接游戏", "出错": "读取出错了"}
+        title = next((v for k, v in head.items() if k in self._conn), "还没连上文明6")
+        lay.addSpacing(18)
+        lay.addWidget(label(title, "h2"))
+        lay.addSpacing(6)
+        for i, t in enumerate(CONNECT_STEPS, 1):
+            row = QHBoxLayout()
+            row.setSpacing(9)
+            row.addWidget(HexBadge(str(i), 3), 0, Qt.AlignTop)
+            row.addWidget(label(t), 1)
+            lay.addLayout(row)
+            lay.addSpacing(4)
+        lay.addSpacing(8)
+        lay.addWidget(label("已经在对局里却一直没反应？多半是 Tuner 没开：退出游戏，用启动器重新打开。还不行就导出诊断报告发给开发者。", "dim"))
+        lay.addWidget(button("导出诊断报告", on=self.export_report), 0, Qt.AlignLeft)
+        lay.addStretch()
+
+    def _render_list(self):
+        lay = self.list_layout
+        bar = self.scroll.verticalScrollBar()
+        pos = bar.value()
+        clear_layout(lay)
+        if self.sit is None:
+            self._render_empty()
+            self._render_mini([])
+            return
+        items = self._items()
+        first = [f for f in items if f.priority <= Priority.HIGH]
+        rest = [f for f in items if f.priority > Priority.HIGH]
+        self.tab_btns[0].setText(f"本回合 {len(first)}" if first else "本回合")
+        if first:
+            lay.addWidget(label("先做这些", "section"))
+            shown = first if self.show_all_first else first[:MAX_FIRST]
+            for f in shown:
+                lay.addWidget(self._make_row(f))
+            if len(first) > len(shown):
+                lay.addWidget(button(f"还有 {len(first) - len(shown)} 条也要处理", "link", on=self._show_first), 0, Qt.AlignLeft)
+        else:
+            lay.addWidget(label("没有非做不可的事，可以放心点下一回合。", "good"))
+        if self.lesson:
+            lay.addSpacing(6)
+            lay.addWidget(self._lesson_note())
+        if rest:
+            lay.addSpacing(8)
+            open_rest = self.show_rest or not first
+            head = QHBoxLayout()
+            head.addWidget(label(f"有空再看，{len(rest)} 条", "section", wrap=False))
+            head.addStretch()
+            if first:
+                head.addWidget(button("收起" if open_rest else "展开", "link", on=self._toggle_rest))
+            lay.addLayout(head)
+            if open_rest:
+                for f in rest:
+                    lay.addWidget(self._make_row(f))
+        lay.addStretch()
+        self._render_mini(items)
+        QTimer.singleShot(0, lambda: bar.setValue(min(pos, bar.maximum())))
+
+    def _make_row(self, f: Finding) -> AdviceRow:
+        k = key(f)
+        row = AdviceRow(f, self.sit, is_open=k == self.open_key, is_new=k in self._new_keys)
+        row.clicked.connect(lambda k=k: self._toggle_row(k))
+        row.locate.connect(self.request_focus.emit)
+        row.done.connect(self._done)
+        row.snooze.connect(self._snooze)
+        return row
+
+    def _toggle_row(self, k: str):
+        self.open_key = None if self.open_key == k else k
+        self._render_list()
+
+    def _after_mute(self):
+        nxt = next((f for f in self._items() if f.priority <= Priority.HIGH), None)
+        self.open_key = key(nxt) if nxt else None  # 处理完一条，自动展开下一条
+        self._render_list()
+
+    def _done(self, f: Finding):
+        self.mutes.done(f, self.sit.overview.turn)
+        self._after_mute()
+
+    def _snooze(self, f: Finding):
+        self.mutes.snooze(f, self.sit.overview.turn)
+        self.notify(f"10 回合内不再提「{f.title}」，设置页可以恢复")
+        self._after_mute()
+
+    def _unmute(self):
+        self.mutes.clear()
+        self._render_list()
+        self.notify("隐藏的建议都放出来了")
+
+    def _show_first(self):
+        self.show_all_first = True
+        self._render_list()
+
+    def _toggle_rest(self):
+        self.show_rest = not self.show_rest
+        self._render_list()
+
+    def _render_mini(self, items: list[Finding]):
+        clear_layout(self.mini_badge_box)
+        top = items[0] if items and items[0].priority <= Priority.HIGH else None
+        if top:
+            self.mini_badge_box.addWidget(HexBadge(CATEGORY_CHAR.get(top.category, top.category[:1]), int(top.priority)))
+            self.mini_title.setText(top.title)
+            self.mini_text.setText((top.action or top.detail).replace("\n", " "))
+            n = sum(1 for f in items if f.priority <= Priority.HIGH) - 1
+            self.mini_more.setText(f"还有 {n} 件" if n else "")
+        else:
+            self.mini_title.setText(f"第 {self.sit.overview.turn} 回合" if self.sit else "文明6军师")
+            self.mini_text.setText("没有非做不可的事" if self.sit else "还没连上游戏，点开看怎么连")
+            self.mini_more.setText("")
+
+    # ---------------- 城市
+
+    def _render_cities(self):
+        lay = self.city_layout
+        clear_layout(lay)
+        sit = self.sit
+        if sit is None or not sit.cities:
+            self.tab_btns[1].setText("城市")
+            lay.addWidget(label("建好第一座城后，这里会列出每座城在造什么。" if sit else "连上游戏后显示。", "dim"))
+            lay.addStretch()
+            return
+        rows = city_overview(sit)
+        idle = sum(1 for r in rows if r.idle)
+        self.tab_btns[1].setText(f"城市 {idle} 座空闲" if idle else "城市")
+        st = empire_status(sit)
+
+        def cnt(have, queued, name):
+            if have + queued == 0:
+                return f"<span style='color:{theme.WARN}'>没有{name}</span>"
+            return f"{name} {have} 个" + (f"，{queued} 个在造" if queued else "")
+
+        lay.addWidget(label("&nbsp;&nbsp;&nbsp; ".join((f"{len(rows)} 座城（前期目标约 {st['target']} 座）",
+                                         cnt(st["settlers"], st["settlers_queued"], "开拓者"),
+                                         cnt(st["builders"], st["builders_queued"], "建造者"))), "dim", rich=True))
+        for r in sorted(rows, key=lambda r: (not r.idle, not r.is_capital)):
+            row = CityRow(r)
+            c = r.city
+            row.clicked.connect(lambda c=c: self.request_focus.emit([Plot(c.x, c.y, "city", c.name)]))
+            lay.addWidget(hrule())
+            lay.addWidget(row)
+        lay.addStretch()
+
+    # ---------------- 文明 / 流派
+
+    def _render_civ(self):
+        lay = self.civ_layout
+        clear_layout(lay)
+        sit = self.sit
+        if not sit or not sit.civ:
+            lay.addWidget(label("连上游戏后显示你这个文明的打法。", "dim"))
+            lay.addStretch()
+            return
+        c = sit.civ
+        prof = profile_for(c.civ_type, c.leader_type)
+        phase = game_phase(sit)
+        lay.addWidget(label(f"{prof.name if prof else c.civ_name}，{c.leader_name}", "h2"))
+        if prof:
+            rel = {"必需": "，要抢宗教", "不能": "，不能创立宗教", "保底": "，一定能拿到宗教"}.get(prof.religion, "")
+            lay.addWidget(label(f"适合走{'、'.join(prof.focus[:3])}{rel}；前期目标约 {prof.expand} 座城", "dim"))
+            lay.addSpacing(6)
+            lay.addWidget(label(f"{phase}重点", "section"))
+            lay.addWidget(label(prof.phase_tip(phase)))
+            if prof.leader:
+                lay.addWidget(label(prof.leader.tip, "dim"))
+        else:
+            lay.addWidget(label("攻略库还没收录这个文明，可以打开 AI 军师，让它按能力原文分析。", "dim"))
+        self._render_playstyle()
+        if c.abilities:
+            lay.addSpacing(8)
+            lay.addWidget(label("文明能力（游戏原文）", "section"))
+            kind = {"CIV": "文明", "LEADER": "领袖", "UNIT": "单位", "BUILDING": "建筑", "DISTRICT": "区域", "IMPROVEMENT": "改良"}
+            for a in c.abilities:
+                lay.addWidget(label(f"{a.name}<span style='color:{theme.FAINT}'>　{kind.get(a.source, '')}</span>", "strong", rich=True))
+                lay.addWidget(label(a.desc, "dim"))
+                lay.addSpacing(3)
+        lay.addStretch()
+
+    def _render_playstyle(self):
+        sit, lay = self.sit, self.civ_layout
+        ps = playstyle_for(sit.civ.civ_type)
+        if not ps:
+            return
+        on = sit.playstyle == ps.id
+        # 记住上次的选择：这个文明开过流派，新连上时自动恢复
+        if not on and self._style_restore and self.settings.value(f"playstyle/{ps.civ}", False, type=bool):
+            self._style_restore = False
+            self.request_playstyle.emit(ps.id)
+        self._style_restore = False
+        lay.addSpacing(8)
+        lay.addWidget(label("推荐流派", "section"))
+        lay.addWidget(label(f"{ps.name}（目标：{ps.goal}胜利）", "strong"))
+        lay.addWidget(label(ps.pitch, "dim"))
+        if on:
+            pr = progress(ps, sit)
+            for why in pr.broken:
+                lay.addWidget(label(why, "warn"))
+            lay.addWidget(label(f"里程碑 {len(pr.done)}/{len(ps.steps)}", "dim"))
+            for s in ps.steps:
+                if s in pr.done:
+                    txt = f"<span style='color:{theme.GOOD}'>✓</span> <span style='color:{theme.FAINT}'>{html.escape(s.text)}</span>"
+                else:
+                    by = f"<span style='color:{theme.WARN if s in pr.late else theme.FAINT}'>　{'已过' if s in pr.late else '约'}第 {s.by} 回合</span>" if s.by else ""
+                    body = html.escape(s.text)
+                    txt = f"<span style='color:{theme.FAINT}'>○</span> " + (f"<b>{body}</b>" if s is pr.next else body) + by
+                lay.addWidget(label(txt, rich=True))
+            if ps.avoid:
+                lay.addWidget(label("别做：" + "；".join(ps.avoid), "dim"))
+        b = button("不按这个流派了" if on else "按这个流派给我建议", tip=ps.describe(), on=self._toggle_playstyle)
+        lay.addSpacing(2)
+        lay.addWidget(b, 0, Qt.AlignLeft)
+
+    def _toggle_playstyle(self):
+        sit = self.sit
+        ps = playstyle_for(sit.civ.civ_type) if sit and sit.civ else None
+        if not ps:
+            return
+        turn_on = sit.playstyle != ps.id
+        self.settings.setValue(f"playstyle/{ps.civ}", turn_on)
+        self.notify(f"之后按「{ps.name}」给建议" if turn_on else "已恢复常规建议")
+        self.request_playstyle.emit(ps.id if turn_on else None)
 
     # ---------------- 新手小课堂 / 复盘
 
-    def _next_lesson(self):
+    def _pick_lesson(self):
         lesson = self.classroom.next(self.sit, self.findings) if self.teach_on and self.sit else None
-        if lesson is None:
-            if self.lesson is None:
-                self.lesson_box.hide()
-            return
-        self.lesson = lesson
-        self.classroom.mark(lesson.id)  # 讲过就算，避免没点「知道了」时反复出现
+        if lesson is not None:
+            self.lesson = lesson
+            self.classroom.mark(lesson.id)  # 讲过就算，避免没点「知道了」时反复出现
+
+    def _lesson_note(self) -> QFrame:
+        box = QFrame()
+        box.setObjectName("note")
+        ll = QVBoxLayout(box)
+        ll.setContentsMargins(11, 2, 6, 3)
+        ll.setSpacing(2)
         done, total = self.classroom.progress
-        self.lesson_title.setText(f"📘 新手小课堂 {done}/{total}：{lesson.title}")
-        self.lesson_text.setText(lesson.text)
-        self.lesson_box.show()
+        head = QHBoxLayout()
+        head.addWidget(label(self.lesson.title, "strong"), 1)
+        head.addWidget(button("知道了", "link", on=self._dismiss_lesson), 0, Qt.AlignTop)
+        ll.addLayout(head)
+        ll.addWidget(label(self.lesson.text, "dim"))
+        ll.addWidget(label(f"新手小课堂，第 {done} 课，共 {total} 课", "faint"))
+        return box
 
     def _dismiss_lesson(self):
         self.lesson = None
-        self.lesson_box.hide()
+        self._render_list()
 
     def set_teach_on(self, on: bool):
         self.teach_on = on
         self.settings.setValue("teach_on", on)
         if not on:
-            self._dismiss_lesson()
-        elif self.sit:
-            self._next_lesson()
+            self.lesson = None
+        else:
+            self._pick_lesson()
+        self._render_list()
 
     def _reset_lessons(self):
         self.classroom.reset()
-        self._set_status("小课堂已重置：之后遇到的概念会重新讲一遍")
+        self.notify("小课堂已重置：之后遇到的概念会重新讲一遍")
         if self.teach_on and self.sit:
             self._next_lesson()
-
-    def show_review(self):
-        text = self.worker.tracker.review(self.sit)
-        dlg = QDialog(self)
-        dlg.setWindowTitle("本局复盘 · 文明6军师")
-        dlg.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint)
-        dlg.setStyleSheet("QDialog { background: #15181f; } " + STYLE)
-        dlg.resize(460, 520)
-        lay = QVBoxLayout(dlg)
-        view = QTextBrowser()
-        view.setPlainText(text)
-        lay.addWidget(view, 1)
-        row = QHBoxLayout()
-        row.addStretch()
-        b_copy = QPushButton("复制")
-        b_copy.clicked.connect(lambda: (QApplication.clipboard().setText(text), b_copy.setText("已复制")))
-        b_close = QPushButton("关闭")
-        b_close.clicked.connect(dlg.accept)
-        row.addWidget(b_copy)
-        row.addWidget(b_close)
-        lay.addLayout(row)
-        dlg.show()
-        self._review_dlg = dlg  # 保持引用
 
     def _maybe_auto_ask(self, sit, findings) -> bool:
         """新回合按自动分析设置决定要不要自动问 AI。返回是否发起了。"""
@@ -1090,163 +1116,49 @@ class Overlay(QWidget, DragMixin):
         self.ask_ai(autoask.question_for(reason), auto_reason=reason)
         return True
 
-    def _render_civ(self):
-        sit = self.sit
-        if not sit or not sit.civ:
-            self.civ_box.hide()
-            return
-        c = sit.civ
-        prof = profile_for(c.civ_type, c.leader_type)
-        phase = game_phase(sit)
-        self.civ_name.setText(prof.name if prof else c.civ_name)
-        self.civ_leader.setText(c.leader_name)
-
-        while self.civ_chips.count():
-            w = self.civ_chips.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        if prof:
-            for f in prof.focus[:3]:
-                self.civ_chips.addWidget(chip(f, CHIP_COLORS.get(f, "#adb5bd")))
-            if prof.religion in ("必需", "不能"):
-                self.civ_chips.addWidget(chip("必需宗教" if prof.religion == "必需" else "无法创教",
-                                              "#ffd43b" if prof.religion == "必需" else "#868e96"))
-            self.civ_tip.setText(f"<span style='color:#d6aa50'>【{phase}】</span>{html.escape(prof.phase_tip(phase))}")
-            self.civ_leader_tip.setText(html.escape(prof.leader.tip) if prof.leader else "")
-            self.civ_leader_tip.setVisible(bool(prof.leader))
-        else:
-            self.civ_tip.setText("<span style='color:#c9b27a'>攻略库未收录这个文明，可以开启「AI军师」</span>")
-            self.civ_leader_tip.hide()
-
-        self._render_playstyle()
-
-        while self.civ_abilities.count():
-            w = self.civ_abilities.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        if self.civ_expanded:
-            for a in c.abilities:
-                label, color = ABILITY_CHIP.get(a.source, (a.source, "#adb5bd"))
-                row = QLabel(f"<span style='color:{color}'>{label}</span>　<b>{html.escape(a.name)}</b><br>"
-                             f"<span style='color:#9aa3b0'>{html.escape(a.desc)}</span>")
-                row.setObjectName("ability")
-                row.setTextFormat(Qt.RichText)
-                row.setWordWrap(True)  # 展开后显示完整描述
-                row.setContentsMargins(0, 2, 0, 2)
-                row.setTextInteractionFlags(Qt.NoTextInteraction)  # 不吃鼠标按下，拖动/点击交给卡片
-                row.setToolTip(f"{a.name}\n{a.desc}")
-                self.civ_abilities.addWidget(row)
-        n = len(c.abilities)
-        self.civ_toggle.setText(("收起 ▴" if self.civ_expanded else f"展开文明能力（{n} 项）▾") if n else "")
-        self.civ_toggle.setVisible(bool(n))
-        self.civ_box.show()
-
-    def _render_playstyle(self):
-        sit = self.sit
-        ps = playstyle_for(sit.civ.civ_type) if sit and sit.civ else None
-        if not ps:
-            self.style_btn.hide()
-            self.style_progress.hide()
-            return
-        on = sit.playstyle == ps.id
-        # 记住上次的选择：这个文明开过流派，新连上时自动恢复
-        if not on and self._style_restore and self.settings.value(f"playstyle/{ps.civ}", False, type=bool):
-            self._style_restore = False
-            self.request_playstyle.emit(ps.id)
-        self._style_restore = False
-        self.style_btn.blockSignals(True)
-        self.style_btn.setChecked(on)
-        self.style_btn.blockSignals(False)
-        self.style_btn.setText(("✔ 流派：" if on else "☆ 流派：") + ps.name + ("（再点取消）" if on else "（点击开启）"))
-        self.style_btn.setToolTip(ps.describe())
-        self.style_btn.show()
-        if on:
-            pr = progress(ps, sit)
-            nxt = pr.next
-            txt = f"<span style='color:#74c0fc'>{html.escape(ps.pitch)}</span><br>"
-            txt += f"<span style='color:#d6aa50'>{len(pr.done)}/{len(pr.done) + len(pr.todo)}</span> "
-            if pr.broken:
-                txt += f"<span style='color:#ff8787'>⚠ {html.escape(pr.broken[0])}</span>"
-            elif nxt:
-                late = nxt in pr.late
-                txt += ("<span style='color:#ff8787'>落后 · </span>" if late else "") + "下一步：" + html.escape(nxt.text)
-            else:
-                txt += "<span style='color:#8ce99a'>里程碑全部完成</span>"
-            self.style_progress.setText(txt)
-            self.style_progress.show()
-        else:
-            self.style_progress.hide()
-
-    def _toggle_playstyle(self):
-        sit = self.sit
-        ps = playstyle_for(sit.civ.civ_type) if sit and sit.civ else None
-        if not ps:
-            return
-        turn_on = sit.playstyle != ps.id
-        self.settings.setValue(f"playstyle/{ps.civ}", turn_on)
-        self._set_status(f"已开启流派「{ps.name}」，推荐按流派调整" if turn_on else "已取消流派，恢复常规推荐")
-        self.request_playstyle.emit(ps.id if turn_on else None)
-
-    def _toggle_civ(self):
-        self.civ_expanded = not self.civ_expanded
-        self._render_civ()
-
-    def _clear_rows(self):
-        while self.list_layout.count() > 1:
-            w = self.list_layout.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-
-    def _render_list(self):
-        self._clear_rows()
-        # 文明重点、科技市政相关的已经在上面的卡片里显示
-        items = [f for f in self.findings if f.category != "文明" and f.tag not in ("research", "civic", "eureka", "production")]
-        if not items:
-            self.list_layout.insertWidget(0, passthrough_label("<span style='color:#8ce99a'>✓ 没有发现需要处理的问题</span>"))
-            return
-        limit = 3 if self.ai.isVisible() else MAX_SHOWN - 1
-        shown = items if self.expanded else items[:limit]
-        for f in shown:
-            self.list_layout.insertWidget(self.list_layout.count() - 1, self._make_row(f))
-        rest = len(items) - len(shown)
-        if rest > 0 or (self.expanded and len(items) > limit):
-            more = ClickFrame("row")
-            ml = QVBoxLayout(more)
-            ml.setContentsMargins(8, 2, 8, 2)
-            ml.addWidget(passthrough_label(
-                f"<span style='color:#d6aa50'>{'展开其余 %d 条 ▾' % rest if rest > 0 else '收起 ▴'}</span>"))
-            more.clicked.connect(self._toggle_expand)
-            self.list_layout.insertWidget(self.list_layout.count() - 1, more)
-
-    def _make_row(self, f: Finding) -> QFrame:
-        row = ClickFrame("row")
-        row.setProperty("active", f is self.active)
-        lay = QVBoxLayout(row)
-        lay.setContentsMargins(8, 4, 8, 4)
-        lay.setSpacing(1)
-        c = PRIORITY_COLORS[int(f.priority)]
-        text = (f"<span style='color:{c}'>●</span> <b>{html.escape(f.title)}</b><br>"
-                f"<span style='color:#aab1bc;font-size:12px'>{html.escape(f.action or f.detail)}</span>")
-        if f.plots and self.sit:
-            text += f"<br><span style='font-size:11px;color:#9aa3b0'>{plots_html(self.sit, f.plots)}</span>"
-        lay.addWidget(passthrough_label(text))
-        if f.plots:
-            row.setToolTip("点击：镜头移到这里，并在地图上标出相关格子")
-        row.clicked.connect(lambda f=f: self.on_row_clicked(f))
-        return row
-
-    def on_row_clicked(self, f: Finding):
-        if not f.plots:
-            return
-        self.active = f
-        self.request_focus.emit(list(f.plots))
-        self._render_list()
-
-    def _toggle_expand(self):
-        self.expanded = not self.expanded
-        self._render_list()
+    def show_review(self):
+        text = self.worker.tracker.review(self.sit)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("本局复盘")
+        dlg.setWindowFlags(Qt.Dialog | Qt.WindowStaysOnTopHint)
+        dlg.setStyleSheet(f"QDialog {{ background: {theme.GROUND}; }}" + theme.qss(theme.SCALES[self.scale_name]))
+        dlg.resize(480, 540)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setPlainText(text)
+        lay.addWidget(view, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        b_copy = button("复制全文")
+        b_copy.clicked.connect(lambda: (QApplication.clipboard().setText(text), b_copy.setText("已复制")))
+        row.addWidget(b_copy)
+        row.addWidget(button("关闭", on=dlg.accept))
+        lay.addLayout(row)
+        dlg.show()
+        self._review_dlg = dlg  # 保持引用
 
     # ---------------- 问 AI
+
+    def set_ai_on(self, on: bool):
+        """AI 军师开关：开启后马上分析一次，之后在关键回合自动给攻略；关闭恢复纯本地分析。"""
+        if on and not llm.is_configured():
+            on = False
+            self.notify("还没填 API Key：在启动器里填好再打开 AI 军师", 12)
+        self.ai_on = on
+        self.ai.setVisible(on)
+        self.ask_box.setVisible(on)
+        self.request_want_kb.emit(on)
+        self.settings.setValue("ai_on", on)
+        self.btn_ask.setChecked(on)
+        self.act_ai.setChecked(on)
+        if not on:
+            if self.ask_box.hasFocus():
+                self._enable_typing(False)
+            return
+        self._auto = autoask.AutoState()  # 重新开启时当作刚连上，先整体分析一次
+        self.ai.setPlainText("读到游戏数据后开始分析。" if not self.sit else "可以直接提问；到关键回合也会自动分析。")
+        if self.sit:
+            self._maybe_auto_ask(self.sit, self.findings)
 
     def export_report(self):
         """诊断报告：环境、设置、最近读取日志、本回合采集错误。写文件并复制到剪贴板。"""
@@ -1267,12 +1179,12 @@ class Overlay(QWidget, DragMixin):
             extra["显示设置"] = f"读取失败：{e}"
         path = steplog.report(extra)
         QApplication.clipboard().setText(path.read_text(encoding="utf-8"))
-        self._set_status(f"诊断报告已保存到 {path}，内容也已复制，可以直接粘贴发送")
+        self.notify(f"诊断报告已保存到 {path}，内容也已复制，可以直接粘贴发送")
 
     def copy_brief(self):
         """把发给 AI 的同一份内容（系统提示 + 局势简报 + 相关资料）复制到剪贴板，方便贴进任何聊天 AI。"""
         if not self.sit:
-            self._set_status("还没有读到游戏数据")
+            self.notify("还没有读到游戏数据")
             return
         text = "\n\n".join([
             "【请按下面的要求当我的文明6军师】\n" + llm.OVERLAY_SYSTEM,
@@ -1281,33 +1193,7 @@ class Overlay(QWidget, DragMixin):
             "这回合我该做什么？",
         ])
         QApplication.clipboard().setText(text)
-        self._set_status(f"已复制第 {self.sit.overview.turn} 回合局势简报（{len(text)} 字），粘贴到聊天里即可")
-
-    def set_ai_on(self, on: bool):
-        """AI 军师开关：开启后马上分析一次，之后在关键回合自动给攻略；关闭恢复纯本地分析。"""
-        if on and not llm.is_configured():
-            on = False
-            self.ai.show()
-            self.ai.setPlainText("还没配置大模型：在启动器里填写 API Key 后再开启 AI 军师。")
-        else:
-            self.ai.setVisible(on)
-        self.ai_on = on
-        self.request_want_kb.emit(on)
-        self.settings.setValue("ai_on", on)
-        self.btn_ask.setChecked(on)
-        self.btn_ask.setText("AI军师 ✔" if on else "AI军师")
-        self.act_ai.setChecked(on)
-        self.ask_box.setVisible(on)
-        if not on and self.ask_box.hasFocus():
-            self._enable_typing(False)
-        self._render_list()
-        if on:
-            self._auto = autoask.AutoState()  # 重新开启时当作刚连上，先整体分析一次
-            if self.sit:
-                self._maybe_auto_ask(self.sit, self.findings)
-            else:
-                self.ai.setPlainText("AI 军师已开启，读到游戏数据后开始分析。")
-        self._set_status("AI 军师已开启" if on else "AI 军师已关闭，只用本地分析")
+        self.notify(f"已复制第 {self.sit.overview.turn} 回合局势简报（{len(text)} 字），粘贴到聊天里即可")
 
     def ask_ai(self, question: str = "", auto_reason: str = ""):
         if not self.ai_on:
@@ -1341,8 +1227,6 @@ class Overlay(QWidget, DragMixin):
         self.llm_worker.failed.connect(lambda m: self.ai.setPlainText("❌ " + m))
         self.llm_worker.finished.connect(self._ai_done)
         self.llm_worker.start()
-
-    # ---------------- 提问框：平时不抢游戏焦点，点输入框时才临时允许打字
 
     def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
@@ -1384,20 +1268,6 @@ class Overlay(QWidget, DragMixin):
         if q:
             self.ask_ai(q)
 
-    def _show_ai(self):
-        parts = []
-        if self._ai_auto_reason:
-            parts.append(f"<span style='color:#74c0fc'>🤖 自动分析 · {html.escape(self._ai_auto_reason)}</span>")
-        if self._ai_q:
-            parts.append(f"<span style='color:#d6aa50'>问：{html.escape(self._ai_q)}</span>")
-        if self._ai_status:
-            parts.append(f"<span style='color:#8f96a3'>🔎 {html.escape(self._ai_status)}</span>")
-        if self._ai_text:
-            parts.append(html.escape(self._ai_text).replace("\n", "<br>"))
-        self.ai.setHtml("<br>".join(parts))
-        sb = self.ai.verticalScrollBar()
-        sb.setValue(sb.maximum())
-
     def _on_ai_status(self, text: str):
         self._ai_status = text
         self._show_ai()
@@ -1410,6 +1280,23 @@ class Overlay(QWidget, DragMixin):
     def _ai_done(self):
         self.ask_box.clear()
         self.ask_box.setPlaceholderText("继续问军师…（回车发送）")
+
+    def _show_ai(self):
+        """AI 的回答按 Markdown 显示；正在往下写时跟着滚动，玩家往上翻了就不抢。"""
+        sb = self.ai.verticalScrollBar()
+        follow = sb.value() >= sb.maximum() - 30
+        pos = sb.value()
+        parts = []
+        if self._ai_auto_reason:
+            parts.append(f"*自动分析：{self._ai_auto_reason}*")
+        if self._ai_q:
+            parts.append(f"**{self._ai_q}**")
+        if self._ai_status:
+            parts.append(f"*{self._ai_status}*")
+        if self._ai_text:
+            parts.append(re.sub(r"(?<!\n)\n(?!\n)", "  \n", self._ai_text))
+        self.ai.setMarkdown("\n\n".join(parts))
+        sb.setValue(sb.maximum() if follow else pos)
 
     # ---------------- 托盘 / 显示
 
@@ -1431,25 +1318,26 @@ class Overlay(QWidget, DragMixin):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.toggle_visible()
 
+    def quit_app(self):
+        self._quitting = True
+        self.close()
+        QApplication.quit()
+
     def _set_lite(self, on: bool):
         self.settings.setValue("lite", on)
         self.request_lite.emit(on)
-        self._set_status("省心模式已开启：只读基本数据，下回合生效" if on else "省心模式已关闭：恢复完整分析")
+        self.notify("省心模式已开启，下回合起只读基本数据" if on else "省心模式已关闭，恢复完整分析")
 
     def _set_auto_mark(self, on: bool):
         self.settings.setValue("map_pins", on)
         self.request_auto_mark.emit(on)
 
     def _reset_position(self):
+        self.set_mini(False)
         scr = QApplication.primaryScreen().availableGeometry()
-        self.resize(420, 760)
+        self.resize(420, min(760, scr.height() - 80))
         self.move(scr.right() - 440, scr.top() + 60)
         self.show()
-
-    def quit_app(self):
-        self._quitting = True
-        self.close()
-        QApplication.quit()
 
     # ---------------- 穿透 / 热键（Windows）
 
@@ -1466,10 +1354,12 @@ class Overlay(QWidget, DragMixin):
         else:
             self.setWindowFlag(Qt.WindowTransparentForInput, on)
             self.show()
-        self.act_through.blockSignals(True)
-        self.act_through.setChecked(on)
-        self.act_through.blockSignals(False)
-        self.status.setText("🔒 鼠标穿透中（Ctrl+Shift+F1 或托盘菜单解除）" if on else "🖱 可操作")
+        self.act_through.setChecked(on)  # 设置页的勾选框跟着它变（上面有相同状态直接返回，不会循环）
+        if on:
+            self.notify("鼠标穿透中，按 Ctrl+Shift+F1 解除", 86400)
+        else:
+            self._notice_until = 0.0
+            self._show_conn()
         self.update()
 
     def showEvent(self, e):
@@ -1483,7 +1373,7 @@ class Overlay(QWidget, DragMixin):
             )
             self._hotkeys_ok = True
             if not ok:
-                self.status.setText("部分快捷键注册失败（可能被其他软件占用），可用托盘菜单代替")
+                self.notify("有快捷键被其他软件占用了，可以用托盘菜单代替", 12)
             _set_ex(hwnd, GWL_EXSTYLE, _get_ex(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE)
 
     def nativeEvent(self, event_type, message):
@@ -1500,8 +1390,6 @@ class Overlay(QWidget, DragMixin):
                 return True, 0
         return super().nativeEvent(event_type, message)
 
-    # ---------------- 拖动（窗口任意空白处）/ 位置记忆
-
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self._drag_press(e)
@@ -1509,29 +1397,49 @@ class Overlay(QWidget, DragMixin):
     def mouseMoveEvent(self, e):
         self._drag_move(e)
 
+    # ---------------- 位置记忆
+
     def mouseReleaseEvent(self, _):
         self._drag_release()
-        self.settings.setValue("geometry", self.saveGeometry())
+        self._save_geometry()
+
+    def _save_geometry(self):
+        self.settings.setValue("pos", self.pos())
+        self.settings.setValue("size", self._full_size if self.mini else self.size())
 
     def _restore_geometry(self):
-        geo = self.settings.value("geometry")
-        if geo:
-            self.restoreGeometry(geo)
+        self.setMinimumSize(320, 260)
+        pos, size, old = self.settings.value("pos"), self.settings.value("size"), self.settings.value("geometry")
+        if isinstance(size, QSize) and isinstance(pos, QPoint):
+            self.resize(size)
+            self.move(pos)
+        elif old:  # 旧版本存的位置
+            self.restoreGeometry(old)
         else:
-            scr = QApplication.primaryScreen().availableGeometry()
-            self.resize(420, 760)
-            self.move(scr.right() - 440, scr.top() + 60)
-        # 防止上次停在已拔掉的副屏上
-        if not any(s.availableGeometry().intersects(self.frameGeometry()) for s in QApplication.screens()):
             self._reset_position()
+        self._keep_on_screen()
+
+    def _keep_on_screen(self):
+        """防止停在已拔掉的副屏上，或者展开后底部跑出屏幕。"""
+        r = self.frameGeometry()
+        scr = next((s.availableGeometry() for s in QApplication.screens() if s.availableGeometry().intersects(r)), None)
+        if scr is None:
+            scr = QApplication.primaryScreen().availableGeometry()
+            self.move(scr.right() - 440, scr.top() + 60)
+            r = self.frameGeometry()
+        if r.height() > scr.height():
+            self.resize(self.width(), scr.height())
+            r = self.frameGeometry()
+        if r.bottom() > scr.bottom():
+            self.move(r.x(), max(scr.top(), scr.bottom() - r.height()))
 
     def closeEvent(self, e):
-        # 只有托盘「退出」才真正关闭；其他关闭请求（如 Alt+F4）都隐藏到托盘
+        # 只有「退出」才真正关闭；其他关闭请求（如 Alt+F4）都隐藏到托盘
         if not self._quitting:
             e.ignore()
             self.hide_to_tray()
             return
-        self.settings.setValue("geometry", self.saveGeometry())
+        self._save_geometry()
         if IS_WIN:
             for hid in (HOTKEY_CLICK_THROUGH, HOTKEY_TOGGLE, HOTKEY_ASK):
                 user32.UnregisterHotKey(int(self.winId()), hid)
